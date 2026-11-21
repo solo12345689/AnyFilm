@@ -1,7 +1,7 @@
 # AnyFilm
 
 <p align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="AnyFilm Logo" width="100" height="100" style="border-radius: 20px;"/>
+  <img src="assets/logo.png" alt="AnyFilm Logo" width="100" height="100" style="border-radius: 20px;"/>
 </p>
 
 <p align="center">
