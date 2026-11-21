@@ -113,12 +113,12 @@ fun AuthSheet(
                     )
                 }
 
-                // Display Name Input (Only in Register Mode for AniFam)
-                if (isRegisterMode && viewModel.isAniFam) {
+                // Display Name Input (Only in Register Mode for AniFam or Castle)
+                if (isRegisterMode && (viewModel.isAniFam || viewModel.isCastle)) {
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Display Name") },
+                        label = { Text(if (viewModel.isCastle) "Nickname (Optional)" else "Display Name") },
                         leadingIcon = { Icon(Icons.Filled.Person, contentDescription = "Name") },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -157,30 +157,32 @@ fun AuthSheet(
                     shape = RoundedCornerShape(12.dp)
                 )
 
-                // Password Input
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password") },
-                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = "Password") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("password_input"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = CinematicRed,
-                        unfocusedBorderColor = Color.Gray.copy(alpha = 0.3f),
-                        focusedLabelColor = CinematicRed,
-                        unfocusedLabelColor = TextSecondary,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
-                )
+                // Password Input (Not used by Castle - Castle uses OTP code exclusively)
+                if (!viewModel.isCastle) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password") },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = "Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("password_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CinematicRed,
+                            unfocusedBorderColor = Color.Gray.copy(alpha = 0.3f),
+                            focusedLabelColor = CinematicRed,
+                            unfocusedLabelColor = TextSecondary,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
 
-                // OTP Code Input (only in Register Mode for MovieBox)
-                if (isRegisterMode && !viewModel.isAniFam) {
+                // OTP Code Input (only in Register Mode for MovieBox, or always for Castle)
+                if ((isRegisterMode && !viewModel.isAniFam) || viewModel.isCastle) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -216,7 +218,7 @@ fun AuthSheet(
                                     errorMessage = "Please enter a valid email address"
                                     return@Button
                                 }
-                                viewModel.requestOtp(email, isRegister = true, onSuccess = {
+                                viewModel.requestOtp(email, isRegister = isRegisterMode, onSuccess = {
                                     errorMessage = ""
                                     statusMessage = "OTP sent to your email successfully!"
                                 }, onError = { err ->
@@ -242,12 +244,38 @@ fun AuthSheet(
                 // Submit Button
                 Button(
                     onClick = {
-                        if (email.isEmpty() || password.isEmpty()) {
-                            errorMessage = "Email and Password cannot be empty"
+                        if (email.isEmpty()) {
+                            errorMessage = "Email cannot be empty"
                             return@Button
                         }
                         if (!email.contains("@") || !email.contains(".")) {
                             errorMessage = "Please enter a valid email address"
+                            return@Button
+                        }
+                        if (viewModel.isCastle) {
+                            if (otp.isEmpty()) {
+                                errorMessage = "Please enter the OTP verification code"
+                                return@Button
+                            }
+                            if (isRegisterMode) {
+                                viewModel.registerAccount(email, "", otp, onSuccess = {
+                                    Toast.makeText(context, "Account created successfully!", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                }, onError = { err ->
+                                    errorMessage = err
+                                }, displayName = displayName)
+                            } else {
+                                viewModel.loginWithPassword(email, otp, onSuccess = {
+                                    Toast.makeText(context, "Signed in successfully!", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                }, onError = { err ->
+                                    errorMessage = err
+                                })
+                            }
+                            return@Button
+                        }
+                        if (password.isEmpty()) {
+                            errorMessage = "Password cannot be empty"
                             return@Button
                         }
                         if (isRegisterMode) {

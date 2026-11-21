@@ -20,7 +20,8 @@ data class OttPlatform(
     val bgGradientTop: Color,
     val watchProviderId: Int? = null,
     val networkId: Int? = null,
-    val companyId: Int? = null
+    val companyId: Int? = null,
+    val castlePlatformId: Int? = null
 )
 
 object TmdbOttService {
@@ -89,7 +90,7 @@ object TmdbOttService {
         "203f18d6bdc16a8e9a1fa73a6c6da6bc"
     )
 
-    val allPlatforms = listOf(
+    val movieBoxPlatforms = listOf(
         OttPlatform(
             id = "netflix",
             name = "Netflix",
@@ -152,6 +153,59 @@ object TmdbOttService {
             watchProviderId = 232
         )
     )
+
+    val castlePlatforms = listOf(
+        OttPlatform(
+            id = "castle_netflix",
+            name = "Netflix",
+            iconRes = R.drawable.ic_ott_netflix,
+            brandColor = Color(0xFFE50914),
+            bgGradientTop = Color(0xFF260608),
+            castlePlatformId = 5
+        ),
+        OttPlatform(
+            id = "castle_disney",
+            name = "Disney+ Hotstar",
+            iconRes = R.drawable.ic_ott_disney,
+            brandColor = Color(0xFF0C2054),
+            bgGradientTop = Color(0xFF081232),
+            castlePlatformId = 19
+        ),
+        OttPlatform(
+            id = "castle_prime",
+            name = "Prime Video",
+            iconRes = R.drawable.ic_ott_prime,
+            brandColor = Color(0xFF00A8E1),
+            bgGradientTop = Color(0xFF0C1826),
+            castlePlatformId = 22
+        ),
+        OttPlatform(
+            id = "castle_zee5",
+            name = "ZEE5",
+            iconRes = R.drawable.ic_ott_zee5,
+            brandColor = Color(0xFFE81C76),
+            bgGradientTop = Color(0xFF1F0815),
+            castlePlatformId = 20
+        ),
+        OttPlatform(
+            id = "castle_mxplayer",
+            name = "MX Player",
+            iconRes = R.drawable.ic_ott_mxplayer,
+            brandColor = Color(0xFF0056FF),
+            bgGradientTop = Color(0xFF0A1C40),
+            castlePlatformId = 9
+        ),
+        OttPlatform(
+            id = "castle_crunchyroll",
+            name = "Crunchyroll",
+            iconRes = R.drawable.ic_ott_crunchyroll,
+            brandColor = Color(0xFFF47521),
+            bgGradientTop = Color(0xFF2E1505),
+            castlePlatformId = 26
+        )
+    )
+
+    val allPlatforms: List<OttPlatform> get() = movieBoxPlatforms
 
     private fun makeRequest(url: String): String? {
         val request = Request.Builder()

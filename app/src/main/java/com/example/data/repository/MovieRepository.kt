@@ -6,6 +6,7 @@ import com.example.data.local.MovieDao
 import com.example.data.model.*
 import com.example.data.network.AniFamApi
 import com.example.data.network.AniFamRetrofitClient
+import com.example.data.network.CastleNetworkClient
 import com.example.data.network.GetListRequest
 import com.example.data.network.MovieBoxApi
 import com.example.data.preferences.PreferencesManager
@@ -50,8 +51,14 @@ class MovieRepository(
     }
 
     suspend fun deleteHistoryBySubject(subjectId: String) = withContext(Dispatchers.IO) {
-        val clean = subjectId.removePrefix("anifam_").removePrefix("moviebox_")
-        dao.deleteHistoryBySubject(subjectId, "anifam_$clean", clean)
+        val clean = subjectId.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
+        if (isCastle) {
+            dao.deleteHistoryBySubject(subjectId, "castle_$clean", "castle_$clean")
+        } else if (isAniFam) {
+            dao.deleteHistoryBySubject(subjectId, "anifam_$clean", "anifam_$clean")
+        } else {
+            dao.deleteHistoryBySubject(subjectId, "moviebox_$clean", clean)
+        }
     }
 
     suspend fun getHistoryById(id: String): HistoryEntity? = withContext(Dispatchers.IO) {
@@ -69,14 +76,17 @@ class MovieRepository(
     val isAniFam: Boolean
         get() = prefs?.isAniFam == true
 
+    val isCastle: Boolean
+        get() = prefs?.isCastle == true
+
     private val detailCache = ConcurrentHashMap<String, MovieSubject>()
     private val aniFamDetailCache = ConcurrentHashMap<Int, AniFamAnimeDetail>()
     private val aniFamEpisodeMap = ConcurrentHashMap<String, Int>() // "subjectId_epNumber" -> episodeId
     private val aniFamEpisodeItemMap = ConcurrentHashMap<Int, AniFamEpisodeItem>()
     private val aniFamGenresCache = CopyOnWriteArrayList<AniFamGenreItem>()
-    private val memoryTrendingCache = CopyOnWriteArrayList<MovieSubject>()
-    private val memoryCategoryCache = ConcurrentHashMap<Int, List<MovieSubject>>()
-    private val memorySectionsCache = ConcurrentHashMap<Int, List<CategorySection>>()
+    private val memoryTrendingCache = ConcurrentHashMap<String, List<MovieSubject>>()
+    private val memoryCategoryCache = ConcurrentHashMap<String, List<MovieSubject>>()
+    private val memorySectionsCache = ConcurrentHashMap<String, List<CategorySection>>()
 
     private val moshi = com.squareup.moshi.Moshi.Builder()
         .add(MovieSubjectAdapter())
@@ -133,6 +143,7 @@ class MovieRepository(
 
     val providerCacheKey: String
         get() {
+            if (isCastle) return "castle"
             if (isAniFam) return "anifam"
             val iso = prefs?.localIso?.lowercase()?.ifEmpty { "in" } ?: "in"
             return "moviebox_$iso"
@@ -145,33 +156,36 @@ class MovieRepository(
     }
 
     fun getCachedCategorySections(categoryId: Int): List<CategorySection> {
-        val mem = memorySectionsCache[categoryId]
-        if (!mem.isNullOrEmpty()) return mem
-        val disk = loadSectionsFromDisk("${providerCacheKey}_$categoryId")
-        if (!disk.isNullOrEmpty()) {
-            memorySectionsCache[categoryId] = disk
+        val key = "${providerCacheKey}_$categoryId"
+        val mem = memorySectionsCache[key]
+        if (!mem.isNullOrEmpty() && (!isCastle || mem.size > 1 || categoryId == 0)) return mem
+        val disk = loadSectionsFromDisk(key)
+        if (!disk.isNullOrEmpty() && (!isCastle || disk.size > 1 || categoryId == 0)) {
+            memorySectionsCache[key] = disk
             return disk
         }
         return emptyList()
     }
 
     fun getCachedCategoryList(categoryId: Int): List<MovieSubject> {
-        val mem = memoryCategoryCache[categoryId]
+        val key = "${providerCacheKey}_$categoryId"
+        val mem = memoryCategoryCache[key]
         if (!mem.isNullOrEmpty()) return mem
-        val disk = loadMoviesFromDisk("${providerCacheKey}_$categoryId")
+        val disk = loadMoviesFromDisk(key)
         if (!disk.isNullOrEmpty()) {
-            memoryCategoryCache[categoryId] = disk
+            memoryCategoryCache[key] = disk
             return disk
         }
         return emptyList()
     }
 
     fun getCachedTrending(): List<MovieSubject> {
-        if (memoryTrendingCache.isNotEmpty()) return memoryTrendingCache.toList()
-        val disk = loadMoviesFromDisk("trending_${providerCacheKey}")
+        val key = providerCacheKey
+        val mem = memoryTrendingCache[key]
+        if (!mem.isNullOrEmpty()) return mem
+        val disk = loadMoviesFromDisk("trending_$key")
         if (!disk.isNullOrEmpty()) {
-            memoryTrendingCache.clear()
-            memoryTrendingCache.addAll(disk)
+            memoryTrendingCache[key] = disk
             return disk
         }
         return emptyList()
@@ -235,18 +249,30 @@ class MovieRepository(
     suspend fun getTrending(page: Int = 1, pageSize: Int = 20): List<MovieSubject> = withContext(Dispatchers.IO) {
         val providerKey = providerCacheKey
         val cached = if (page == 1) getCachedTrending() else emptyList()
-        if (isAniFam) {
+        if (isCastle) {
+            try {
+                val homeSec = getCategorySections(0, 1)
+                val bannerSec = homeSec.firstOrNull { it.type == "BANNER" }
+                val list = bannerSec?.items ?: homeSec.firstOrNull()?.items ?: emptyList()
+                if (list.isNotEmpty()) {
+                    memoryTrendingCache[providerKey] = list
+                    if (page == 1) saveMoviesToDisk("trending_$providerKey", list)
+                }
+                if (list.isNotEmpty()) list else cached
+            } catch (e: Exception) {
+                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
+            }
+        } else if (isAniFam) {
             try {
                 val home = retryWithBackoff { aniFamApi.getHome() }
                 val list = (if (home.trending.isNotEmpty()) home.trending else home.spotlight).map { it.toMovieSubject() }
                 if (list.isNotEmpty()) {
-                    memoryTrendingCache.clear()
-                    memoryTrendingCache.addAll(list)
+                    memoryTrendingCache[providerKey] = list
                     if (page == 1) saveMoviesToDisk("trending_anifam", list)
                 }
                 if (list.isNotEmpty()) list else cached
             } catch (e: Exception) {
-                cached.ifEmpty { memoryTrendingCache.toList() }
+                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
             }
         } else {
             try {
@@ -256,16 +282,15 @@ class MovieRepository(
                 } ?: emptyList()
                 if ((response.code == 200 || response.code == 0) && list.isNotEmpty()) {
                     if (page == 1) {
-                        memoryTrendingCache.clear()
-                        memoryTrendingCache.addAll(list)
+                        memoryTrendingCache[providerKey] = list
                         saveMoviesToDisk("trending_${providerKey}", list)
                     }
                     list
                 } else {
-                    cached.ifEmpty { memoryTrendingCache.toList() }
+                    cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
                 }
             } catch (e: Exception) {
-                cached.ifEmpty { memoryTrendingCache.toList() }
+                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
             }
         }
     }
@@ -300,7 +325,13 @@ class MovieRepository(
     }
 
     suspend fun getDetailRec(subjectId: String): List<MovieSubject> = withContext(Dispatchers.IO) {
-        if (isAniFam) {
+        if (isCastle) {
+            try {
+                CastleNetworkClient.getRecommendations(subjectId)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        } else if (isAniFam) {
             val numId = parseAniFamId(subjectId)
             val cached = if (numId != null) aniFamDetailCache[numId] else null
             if (cached != null && cached.recommended.isNotEmpty()) {
@@ -327,8 +358,20 @@ class MovieRepository(
 
     suspend fun getCategorySections(categoryId: Int, page: Int = 1, pageSize: Int = 50): List<CategorySection> = withContext(Dispatchers.IO) {
         val providerKey = providerCacheKey
-        val cached = if (page == 1) getCachedCategorySections(categoryId) else (memorySectionsCache[categoryId] ?: emptyList())
-        if (isAniFam) {
+        val cacheKey = "${providerKey}_$categoryId"
+        val cached = if (page == 1) getCachedCategorySections(categoryId) else (memorySectionsCache[cacheKey] ?: emptyList())
+        if (isCastle) {
+            try {
+                val sections = CastleNetworkClient.getCategorySections(categoryId, page)
+                if (sections.isNotEmpty()) {
+                    memorySectionsCache[cacheKey] = sections
+                    if (page == 1) saveSectionsToDisk(cacheKey, sections)
+                    sections
+                } else cached
+            } catch (e: Exception) {
+                cached
+            }
+        } else if (isAniFam) {
             try {
                 if (categoryId == 0 || categoryId == 2) {
                     val home = retryWithBackoff { aniFamApi.getHome() }
@@ -358,8 +401,8 @@ class MovieRepository(
                         sections.add(CategorySection("Top Anime Movies", "MOVIES", home.top_movies.map { it.toMovieSubject() }, deepLink = "anifam://browse?type=movie&sort=popular"))
                     }
                     if (sections.isNotEmpty()) {
-                        memorySectionsCache[categoryId] = sections
-                        if (page == 1) saveSectionsToDisk("${providerKey}_$categoryId", sections)
+                        memorySectionsCache[cacheKey] = sections
+                        if (page == 1) saveSectionsToDisk(cacheKey, sections)
                     }
                     if (sections.isNotEmpty()) sections else cached
                 } else {
@@ -369,8 +412,8 @@ class MovieRepository(
                     val items = browse.data.map { it.toMovieSubject() }
                     val sec = listOf(CategorySection(genreItem?.name ?: "Anime", "GENRE", items, deepLink = "anifam://browse?genre=${slug ?: ""}"))
                     if (items.isNotEmpty()) {
-                        memorySectionsCache[categoryId] = sec
-                        if (page == 1) saveSectionsToDisk("${providerKey}_$categoryId", sec)
+                        memorySectionsCache[cacheKey] = sec
+                        if (page == 1) saveSectionsToDisk(cacheKey, sec)
                     }
                     if (items.isNotEmpty()) sec else cached
                 }
@@ -383,8 +426,8 @@ class MovieRepository(
                 val sections = response.data?.sections ?: emptyList()
                 if ((response.code == 200 || response.code == 0) && sections.isNotEmpty()) {
                     if (page == 1) {
-                        memorySectionsCache[categoryId] = sections
-                        saveSectionsToDisk("${providerKey}_$categoryId", sections)
+                        memorySectionsCache[cacheKey] = sections
+                        saveSectionsToDisk(cacheKey, sections)
                     }
                     sections
                 } else {
@@ -398,13 +441,14 @@ class MovieRepository(
 
     suspend fun getCategoryList(categoryId: Int, page: Int = 1, pageSize: Int = 50): List<MovieSubject> = withContext(Dispatchers.IO) {
         val providerKey = providerCacheKey
-        val cached = if (page == 1) getCachedCategoryList(categoryId) else (memoryCategoryCache[categoryId] ?: emptyList())
-        if (isAniFam) {
+        val cacheKey = "${providerKey}_$categoryId"
+        val cached = if (page == 1) getCachedCategoryList(categoryId) else (memoryCategoryCache[cacheKey] ?: emptyList())
+        if (isCastle || isAniFam) {
             val sections = getCategorySections(categoryId, page, pageSize)
             val allItems = sections.flatMap { it.items }
             if (allItems.isNotEmpty()) {
-                memoryCategoryCache[categoryId] = allItems
-                if (page == 1) saveMoviesToDisk("${providerKey}_$categoryId", allItems)
+                memoryCategoryCache[cacheKey] = allItems
+                if (page == 1) saveMoviesToDisk(cacheKey, allItems)
                 allItems
             } else {
                 cached
@@ -414,16 +458,16 @@ class MovieRepository(
                 val response = retryWithBackoff { api.getList(GetListRequest(categoryId, page, pageSize)) }
                 val sections = response.data?.sections ?: emptyList()
                 if (sections.isNotEmpty() && page == 1) {
-                    memorySectionsCache[categoryId] = sections
-                    saveSectionsToDisk("${providerKey}_$categoryId", sections)
+                    memorySectionsCache[cacheKey] = sections
+                    saveSectionsToDisk(cacheKey, sections)
                 }
                 val list = response.data?.let { data ->
                     if (data.list.isNotEmpty()) data.list else data.items
                 } ?: emptyList()
                 if ((response.code == 200 || response.code == 0) && list.isNotEmpty()) {
                     if (page == 1) {
-                        memoryCategoryCache[categoryId] = list
-                        saveMoviesToDisk("${providerKey}_$categoryId", list)
+                        memoryCategoryCache[cacheKey] = list
+                        saveMoviesToDisk(cacheKey, list)
                     }
                     list
                 } else {
@@ -476,8 +520,12 @@ class MovieRepository(
         }
     }
 
+    private fun isCastleSubject(subjectId: String): Boolean {
+        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+    }
+
     private fun isAniFamSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("mb_"))
+        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
     }
 
     private fun parseAniFamId(subjectId: String): Int? {
@@ -488,7 +536,14 @@ class MovieRepository(
         val cached = detailCache[subjectId]
         if (cached != null) return@withContext cached
 
-        if (isAniFamSubject(subjectId)) {
+        if (isCastleSubject(subjectId)) {
+            val res = CastleNetworkClient.getDetail(subjectId)
+            if (res != null) {
+                detailCache[subjectId] = res
+                detailCache[res.id] = res
+            }
+            res
+        } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext null
             try {
                 val detail = aniFamApi.getAnimeDetail(numId)
@@ -579,7 +634,9 @@ class MovieRepository(
     }
 
     suspend fun getEpisodes(subjectId: String, season: Int): List<Episode> = withContext(Dispatchers.IO) {
-        if (isAniFamSubject(subjectId)) {
+        if (isCastleSubject(subjectId)) {
+            CastleNetworkClient.getEpisodes(subjectId, season)
+        } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext emptyList()
             try {
                 val epResponse = aniFamApi.getEpisodes(numId)
@@ -628,7 +685,9 @@ class MovieRepository(
         quality: String = "1080p",
         resourceId: String? = null
     ): PlayInfo = withContext(Dispatchers.IO) {
-        if (isAniFamSubject(subjectId)) {
+        if (isCastleSubject(subjectId)) {
+            CastleNetworkClient.getPlayInfo(subjectId, episode, season, resourceId)
+        } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext PlayInfo()
             val epId = aniFamEpisodeMap["${numId}_${episode}"]
                 ?: try {
@@ -727,7 +786,13 @@ class MovieRepository(
     suspend fun search(query: String, page: Int = 1): List<MovieSubject> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
-        if (isAniFam) {
+        if (isCastle) {
+            try {
+                CastleNetworkClient.search(cleanQuery, page)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        } else if (isAniFam) {
             try {
                 val browse = retryWithBackoff { aniFamApi.search(cleanQuery, page) }
                 browse.data.map { it.toMovieSubject() }
@@ -767,7 +832,23 @@ class MovieRepository(
     }
 
     suspend fun getSearchSuggestions(query: String? = null): List<String> = withContext(Dispatchers.IO) {
-        if (isAniFam) {
+        if (isCastle) {
+            listOf(
+                "Mirzapur",
+                "Panchayat",
+                "Naruto: Shippuden",
+                "Demon Slayer: Kimetsu no Yaiba",
+                "Jujutsu Kaisen",
+                "Kalki 2898 AD",
+                "Jawan",
+                "Pushpa: The Rise",
+                "Stree 2",
+                "Kota Factory",
+                "Money Heist",
+                "Squid Game",
+                "Stranger Things"
+            )
+        } else if (isAniFam) {
             if (query.isNullOrBlank()) {
                 return@withContext listOf(
                     "Solo Leveling",
@@ -838,6 +919,7 @@ class MovieRepository(
         memoryTrendingCache.clear()
         memoryCategoryCache.clear()
         memorySectionsCache.clear()
+        CastleNetworkClient.clearCache()
     }
 
     // ==================== AniFam Continue Watching & Progress ====================

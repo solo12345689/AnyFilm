@@ -13,4 +13,5 @@ key.properties
 
 # Local configuration
 local.properties
+temp/
 

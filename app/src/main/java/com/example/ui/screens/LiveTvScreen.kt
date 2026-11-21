@@ -99,7 +99,9 @@ private data class ZioChannelInfo(
     val name: String,
     val url: String,
     val keysMap: Map<String, String>,
-    val token: String?
+    val token: String?,
+    val logo: String? = null,
+    val category: String = "General"
 )
 
 private var cachedZioChannels: Map<String, ZioChannelInfo>? = null
@@ -127,6 +129,8 @@ private fun fetchZioChannels(): Pair<Map<String, ZioChannelInfo>, Map<String, Zi
             val content = resp.body?.string() ?: ""
             var currentId = ""
             var currentName = ""
+            var currentLogo: String? = null
+            var currentCategory = "General"
             var currentKeys = mutableMapOf<String, String>()
             var currentToken: String? = null
 
@@ -136,6 +140,8 @@ private fun fetchZioChannels(): Pair<Map<String, ZioChannelInfo>, Map<String, Zi
                     currentId = Regex("""tvg-id="([^"]*)"""").find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: ""
                     currentName = Regex("""tvg-name="([^"]*)"""").find(trimmed)?.groupValues?.getOrNull(1)?.trim()
                         ?: trimmed.substringAfterLast(",").trim()
+                    currentLogo = Regex("""tvg-logo="([^"]*)"""").find(trimmed)?.groupValues?.getOrNull(1)?.trim()?.ifBlank { null }
+                    currentCategory = Regex("""group-title="([^"]*)"""").find(trimmed)?.groupValues?.getOrNull(1)?.trim()?.ifBlank { "General" } ?: "General"
                     currentKeys = mutableMapOf()
                     currentToken = null
                 } else if (trimmed.startsWith("#KODIPROP:inputstream.adaptive.license_key=")) {
@@ -161,7 +167,9 @@ private fun fetchZioChannels(): Pair<Map<String, ZioChannelInfo>, Map<String, Zi
                             name = currentName,
                             url = trimmed,
                             keysMap = currentKeys,
-                            token = tokenInUrl
+                            token = tokenInUrl,
+                            logo = currentLogo,
+                            category = currentCategory
                         )
                         if (currentId.isNotBlank()) byId[currentId] = info
                         if (currentName.isNotBlank()) {
@@ -171,6 +179,8 @@ private fun fetchZioChannels(): Pair<Map<String, ZioChannelInfo>, Map<String, Zi
                     }
                     currentId = ""
                     currentName = ""
+                    currentLogo = null
+                    currentCategory = "General"
                     currentKeys = mutableMapOf()
                     currentToken = null
                 }
@@ -308,11 +318,22 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                                     } else {
                                         it.logo
                                     }
+                                    val isKids = it.name.contains("cartoon", ignoreCase = true) ||
+                                            it.name.contains("pogo", ignoreCase = true) ||
+                                            it.name.contains("hungama", ignoreCase = true) ||
+                                            it.name.contains("disney", ignoreCase = true) ||
+                                            it.name.contains("nick", ignoreCase = true) ||
+                                            it.name.contains("sonic", ignoreCase = true) ||
+                                            it.name.contains("animax", ignoreCase = true) ||
+                                            it.name.contains("power kids", ignoreCase = true) ||
+                                            it.name.contains("gubbare", ignoreCase = true) ||
+                                            (it.category?.contains("kid", ignoreCase = true) == true)
+                                    val finalCat = if (isKids) "Kids" else (it.category?.ifBlank { "Indian TV" } ?: "Indian TV")
                                     UnifiedChannel(
                                         id = it.id,
                                         name = it.name,
                                         logo = fullLogo,
-                                        category = it.category?.ifBlank { "Indian TV" } ?: "Indian TV",
+                                        category = finalCat,
                                         isJioTv = true
                                     )
                                 }
@@ -381,7 +402,18 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                                 val rawCategory = item.category?.trim()?.ifBlank { null }
                                     ?: item.cat?.trim()?.ifBlank { null }
                                     ?: "General"
+                                val isKids = name.contains("cartoon", ignoreCase = true) ||
+                                        name.contains("pogo", ignoreCase = true) ||
+                                        name.contains("hungama", ignoreCase = true) ||
+                                        name.contains("disney", ignoreCase = true) ||
+                                        name.contains("nick", ignoreCase = true) ||
+                                        name.contains("sonic", ignoreCase = true) ||
+                                        name.contains("animax", ignoreCase = true) ||
+                                        name.contains("power kids", ignoreCase = true) ||
+                                        name.contains("gubbare", ignoreCase = true) ||
+                                        rawCategory.contains("kid", ignoreCase = true)
                                 val cleanCategory = when {
+                                    isKids -> "Kids"
                                     rawCategory.contains("sports", ignoreCase = true) -> "Sports"
                                     rawCategory.contains("sunnxt", ignoreCase = true) -> "Entertainment"
                                     rawCategory.contains("streamx", ignoreCase = true) -> "Entertainment"
@@ -406,10 +438,46 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         }
                     }
 
+                    val zioDeferred = async {
+                        try {
+                            val (zioById, _) = fetchZioChannels()
+                            zioById.values.map { info ->
+                                val cleanName = info.name.trim()
+                                val id = info.id.ifBlank { "zio-${cleanName.lowercase().replace(Regex("[^a-z0-9]"), "-")}" }
+                                val rawCat = info.category
+                                val isKids = cleanName.contains("cartoon", ignoreCase = true) ||
+                                        cleanName.contains("pogo", ignoreCase = true) ||
+                                        cleanName.contains("hungama", ignoreCase = true) ||
+                                        cleanName.contains("disney", ignoreCase = true) ||
+                                        cleanName.contains("nick", ignoreCase = true) ||
+                                        cleanName.contains("sonic", ignoreCase = true) ||
+                                        cleanName.contains("animax", ignoreCase = true) ||
+                                        cleanName.contains("power kids", ignoreCase = true) ||
+                                        cleanName.contains("gubbare", ignoreCase = true) ||
+                                        rawCat.contains("kid", ignoreCase = true)
+                                val cleanCat = if (isKids) "Kids" else rawCat
+                                UnifiedChannel(
+                                    id = id,
+                                    name = cleanName,
+                                    logo = info.logo ?: "https://jiotv.catchup.cdn.jio.com/dare_images/images/${cleanName.replace(" ", "")}.png",
+                                    category = cleanCat,
+                                    streamUrl = info.url,
+                                    isJioTv = true,
+                                    directKeyId = info.keysMap.keys.firstOrNull(),
+                                    directKey = info.keysMap.values.firstOrNull(),
+                                    isDirectWorker = true
+                                )
+                            }
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+
                     val (jioChannels, jioList) = jioDeferred.await()
                     val fancodeChannels = fancodeDeferred.await()
                     val rawSony = sonyDeferred.await()
                     val manishChannels = manishDeferred.await()
+                    val zioChannels = zioDeferred.await()
 
                     val mappedSonyChannels = rawSony.map { ch ->
                         val mappedLogo = resolveSonyLogoFromJio(ch.name, jioList)
@@ -433,7 +501,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         }
                     }
 
-                    // 2. Manish worker channels (adds Sun TV network, ETV network, TNT Sports, and unique channels)
+                    // 2. Manish worker channels (adds 800+ missing channels including Cartoon Network, Pogo, Disney, Nick, Sun TV)
                     for (ch in manishChannels) {
                         val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
                         if (norm.isNotBlank() && seenNormNames.add(norm)) {
@@ -441,7 +509,15 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         }
                     }
 
-                    // 3. Sony LIV channels
+                    // 3. zio.m3u channels (adds any remaining missing channels with embedded ClearKeys)
+                    for (ch in zioChannels) {
+                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
+                            mergedChannels.add(ch)
+                        }
+                    }
+
+                    // 4. Sony LIV channels
                     for (ch in mappedSonyChannels) {
                         val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
                         if (norm.isNotBlank() && seenNormNames.add(norm)) {
@@ -449,7 +525,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         }
                     }
 
-                    // 4. FanCode channels
+                    // 5. FanCode channels
                     for (ch in fancodeChannels) {
                         val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
                         if (norm.isNotBlank() && seenNormNames.add(norm)) {
@@ -487,7 +563,11 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
         val parsedCategories = channels.map { it.category }
             .filter { it.isNotBlank() && !it.equals("general", ignoreCase = true) }
             .distinct()
-            .sorted()
+            .toMutableList()
+        if (channels.any { it.category.equals("Kids", ignoreCase = true) } && !parsedCategories.contains("Kids")) {
+            parsedCategories.add("Kids")
+        }
+        parsedCategories.sort()
         list.addAll(parsedCategories)
         list
     }
@@ -495,7 +575,20 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
     // Filter channels by Category and Search query
     val filteredChannels = remember(channels, selectedCategory, searchQuery) {
         channels.filter { ch ->
-            val matchesCategory = selectedCategory == "All" || ch.category.equals(selectedCategory, ignoreCase = true)
+            val matchesCategory = when (selectedCategory) {
+                "All" -> true
+                "Kids" -> ch.category.equals("Kids", ignoreCase = true) ||
+                        ch.name.contains("cartoon", ignoreCase = true) ||
+                        ch.name.contains("pogo", ignoreCase = true) ||
+                        ch.name.contains("hungama", ignoreCase = true) ||
+                        ch.name.contains("disney", ignoreCase = true) ||
+                        ch.name.contains("nick", ignoreCase = true) ||
+                        ch.name.contains("sonic", ignoreCase = true) ||
+                        ch.name.contains("animax", ignoreCase = true) ||
+                        ch.name.contains("power kids", ignoreCase = true) ||
+                        ch.name.contains("gubbare", ignoreCase = true)
+                else -> ch.category.equals(selectedCategory, ignoreCase = true)
+            }
             val matchesSearch = searchQuery.isBlank() || ch.name.contains(searchQuery, ignoreCase = true)
             matchesCategory && matchesSearch
         }

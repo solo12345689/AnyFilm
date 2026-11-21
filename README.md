@@ -1,57 +1,82 @@
 # AnyFilm
 
-AnyFilm is a premium, modern Android client designed for browsing, discovering, and streaming movies, TV shows, and anime. Built using **Jetpack Compose**, **Material 3**, and **Media3 ExoPlayer**, the client runs a built-in high-performance HTTP server locally on the device to deliver smooth, signed, and ad-free playback experiences.
+<p align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="AnyFilm Logo" width="100" height="100" style="border-radius: 20px;"/>
+</p>
+
+<p align="center">
+  <strong>The Ultimate All-in-One Entertainment Streaming Client for Android</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/solo12345689/AnyFilm/releases"><img src="https://img.shields.io/badge/Version-v4.5-red.svg?style=for-the-badge&logo=android" alt="Version 4.5"/></a>
+  <a href="https://github.com/solo12345689/AnyFilm"><img src="https://img.shields.io/badge/Kotlin-2.0-blue.svg?style=for-the-badge&logo=kotlin" alt="Kotlin"/></a>
+  <a href="https://developer.android.com/jetpack/compose"><img src="https://img.shields.io/badge/Jetpack_Compose-Material_3-green.svg?style=for-the-badge&logo=jetpackcompose" alt="Compose"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge" alt="License"/></a>
+</p>
+
+---
+
+**AnyFilm** is a next-generation Android entertainment hub built with **Jetpack Compose**, **Material 3**, and **Media3 ExoPlayer**. It unites multiple streaming providers, OTT platforms, live TV, sports broadcasts, and an advanced segmented download engine into a unified, silky-smooth, ad-free mobile experience.
 
 ---
 
 ## 🌟 Key Features
 
-*   **Premium Visuals & Shimmer Loaders**: Modern dark theme layout with dynamic shimmer skeleton screens that load content beautifully when the app starts.
-*   **Smart Video Player**:
-    *   Responsive aspect ratio scaling (resizes properly across tablets and phones).
-    *   Transparent custom gesture overlays for instant play/pause and controls toggling.
-    *   Dual-mode bottom playback sheets for seamless quality, language dubs, subtitles, and speed selection.
-    *   Premium subtitles configured via native canvas rendering (ensures perfect centering) with clean white text and thin black outlines.
-*   **Intuitive Search Engine**: Fast search with automatic trending suggestions and auto-collapsing keyboard handling upon selection.
-*   **Offline persistence**:
-    *   **Favorites Watchlist**: Keep track of titles you want to watch.
-    *   **Watch History**: Remembers your exact watch progress down to the millisecond so you can pick up right where you left off.
-*   **Multi-Language Audio**: Automatically supports and detects localized dubs (such as Hindi dubs) and disables redundant subtitle tracks by default.
+### 🎬 Multi-Source Provider Ecosystem
+* **Multi-Provider Switching**: Effortlessly toggle between **MovieBox**, **Castle**, and **AniFam** directly from settings with zero configuration.
+* **Regional & Localization Controls**: Full regional support (Indonesia, United States, United Kingdom, India, and more) to access region-tailored catalogues.
+* **Local Micro-Engine**: Built-in on-device proxy server that handles dynamic token handshakes, feed routing, and encrypted streaming endpoints seamlessly.
+
+### 📺 OTT Hub & Category Discovery
+* **Unified OTT Explorer**: Browse trending and popular titles curated across **Netflix, Prime Video, Disney+, Apple TV+, HBO Max, Crunchyroll, and MX Player**.
+* **Personalized Category Management**: Fully customize, reorder, or toggle genre and category rows on your Home screen.
+* **Rich Search & Filmography**: Instant search with trending keywords, category filters, actor filmographies, and multi-provider results.
+
+### 📡 Live TV & Live Sports
+* **Live TV Channels**: High-availability HLS/DASH streaming across categories: *Sports, Movies, Entertainment, News, Kids, Music, and Documentaries*.
+* **Live Sports Hub**: Up-to-the-minute sports match listings, event schedules, and direct low-latency live streams for football, cricket, basketball, and more.
+
+### ⚡ Advanced Media3 Video Player
+* **Intuitive Touch Gestures**: Swipe vertical left/right for smooth brightness and volume control; horizontal swipe for high-precision time seeking.
+* **Resolution & Stream Control**: Switch between multiple stream qualities (360p, 480p, 720p, 1080p, and 4K UHD).
+* **Multi-Audio & Dubs**: Seamless switching between native audio tracks and localized dubs (Hindi, English, etc.).
+* **Canvas-Rendered Subtitles**: Native anti-aliased canvas subtitles with crisp typography and sync offset adjustment.
+* **Cast & PiP**: Full Picture-in-Picture (PiP) multitasking and Google Cast / DLNA background streaming support.
+
+### 📥 High-Speed Segmented Download Engine
+* **Parallel Downloads**: Concurrently download multiple episodes and movies (customizable 1–10 simultaneous downloads).
+* **Segmented Connections**: Multi-thread chunked connection accelerator (1–32 connections) for maximum bandwidth saturation.
+* **Offline Library**: Integrated in-app downloads library with background progress notifications, pause/resume, and instant offline playback.
+
+### 🎨 Design & Personalization
+* **Dark Cinematic Theme**: Deep OLED-optimized dark theme with accent customizations (Cinematic Red, Obsidian, Amber, Neon Emerald).
+* **Watchlist & Millisecond History**: Automatically saves playback down to the exact millisecond using Room Database for uninterrupted resumption.
 
 ---
 
 ## 🛠️ Technology Stack
 
-*   **UI/Framework**: Kotlin, Jetpack Compose, Material 3
-*   **Image Loading**: Coil
-*   **Media Player**: Android Media3 ExoPlayer (Canvas Subtitle Rendering)
-*   **Database**: Room Database (for Watchlist & History persistence)
-*   **Networking**: Retrofit 2 & OkHttp
-*   **Built-in Server**: Custom Local HTTP Server running directly on-device in Kotlin (`LocalMovieBoxServer`)
+| Layer | Technologies |
+|---|---|
+| **UI & Architecture** | 100% Kotlin, Jetpack Compose, Material 3, MVVM + Coroutines & Flow |
+| **Media & Playback** | AndroidX Media3 ExoPlayer, Canvas Subtitle Engine, Picture-in-Picture |
+| **Networking & HTTP** | Retrofit 2, OkHttp 4, Local In-App HTTP Proxy Server (`LocalMovieBoxServer`) |
+| **Local Persistence** | AndroidX Room Database, AndroidX Preferences DataStore |
+| **Image Loading** | Coil Compose |
+| **Security & Optimization** | R8 Minification, Resource Shrinking, Runtime Integrity Checks |
 
 ---
 
 ## 🚀 Setup & Installation
 
-### 1. Build the Android Project
-1. Open the project folder in **Android Studio**.
-2. Let Gradle sync and resolve dependencies.
-3. Select your device or emulator and click **Run**. (No external server setup is required!)
+1. Download the latest release APK from the [Releases](https://github.com/solo12345689/AnyFilm/releases) page.
+2. Enable *"Install from unknown sources"* in your Android device settings if prompted.
+3. Open the app and enjoy!
 
 ---
 
-## 📦 Generating Signed Release Build
-
-To generate the production APK:
-```bash
-./gradlew assembleRelease
-```
-The compiled, signed release package will be located at:
-`app/build/outputs/apk/release/app-release.apk`
-
----
-
-## Star History
+## 📊 Star History
 
 <a href="https://www.star-history.com/?repos=solo12345689%2FAnyFilm&type=date&legend=top-left">
  <picture>
@@ -68,3 +93,8 @@ The compiled, signed release package will be located at:
 This project is licensed under the [MIT License](LICENSE).  
 You are free to use, fork, and modify this project, provided that proper credit and copyright notice to the original creator (**solo12345689**) are included in all copies or substantial portions of the software.
 
+---
+
+<p align="center">
+  Made with ❤️ by <a href="https://github.com/solo12345689">solo12345689</a>
+</p>

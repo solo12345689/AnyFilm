@@ -37,6 +37,11 @@ val availableMovieBoxCategories = listOf(
     40 to "Courses"
 )
 
+val availableCastleCategories = listOf(
+    3 to "Reality Shows",
+    4 to "Short Dramas"
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManageCategoriesScreen(
@@ -159,10 +164,11 @@ fun ManageCategoriesScreen(
                     }
                 }
             } else {
+                val candidateCategories = if (viewModel.isCastle) availableCastleCategories else availableMovieBoxCategories
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(availableMovieBoxCategories) { cat ->
+                    items(candidateCategories) { cat ->
                         val isAdded = activeIds.contains(cat.first)
 
                         Row(

@@ -359,6 +359,11 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                 targetUrl.contains("laggedduringcutscene", ignoreCase = true) ||
                 targetUrl.contains("anipixcdn", ignoreCase = true)
 
+        val isCastle = query.contains("isCastle=true", ignoreCase = true) ||
+                qParams["isCastle"]?.toBoolean() == true ||
+                targetUrl.contains("fcxmb.com", ignoreCase = true) ||
+                targetUrl.contains("hwnou.com", ignoreCase = true)
+
         val clientHost = clientHeaders["host"]?.ifBlank { null }
             ?: run {
                 val localIp = socket.localAddress?.hostAddress
@@ -468,7 +473,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                 val body = resp.body
                 if (isM3u8 && resp.isSuccessful && !method.equals("HEAD", ignoreCase = true) && body != null) {
                     val rawContent = body.string()
-                    val rewritten = rewriteM3u8Playlist(rawContent, effectiveUrl, clientHost, isAniFam, cookie)
+                    val rewritten = rewriteM3u8Playlist(rawContent, effectiveUrl, clientHost, isAniFam, cookie, isCastle)
                     val rewrittenBytes = rewritten.toByteArray(StandardCharsets.UTF_8)
 
                     val sb = StringBuilder()
@@ -557,7 +562,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
         targetUrl: String,
         clientHost: String,
         isAniFam: Boolean,
-        cookie: String
+        cookie: String,
+        isCastle: Boolean = false
     ): String {
         val proxyBase = "http://$clientHost/cast-proxy"
         val encodedCookie = if (cookie.isNotBlank()) java.net.URLEncoder.encode(cookie, "UTF-8") else ""
@@ -574,7 +580,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                     val replacedLine = Regex("""URI=["']?([^"',\s>]+)["']?""", RegexOption.IGNORE_CASE).replace(trimmed) { matchResult ->
                         val originalUri = matchResult.groupValues[1]
                         val resolved = resolveUrl(targetUrl, originalUri)
-                        val proxied = "$proxyBase?url=${java.net.URLEncoder.encode(resolved, "UTF-8")}$aniFamParam$cookieParam"
+                        val proxied = if (isCastle) resolved else "$proxyBase?url=${java.net.URLEncoder.encode(resolved, "UTF-8")}$aniFamParam$cookieParam"
                         """URI="$proxied""""
                     }
                     sb.append(replacedLine).append("\n")
@@ -583,8 +589,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                 }
             } else {
                 val resolved = resolveUrl(targetUrl, trimmed)
-                val proxied = "$proxyBase?url=${java.net.URLEncoder.encode(resolved, "UTF-8")}$aniFamParam$cookieParam"
-                sb.append(proxied).append("\n")
+                val segmentUrl = if (isCastle) resolved else "$proxyBase?url=${java.net.URLEncoder.encode(resolved, "UTF-8")}$aniFamParam$cookieParam"
+                sb.append(segmentUrl).append("\n")
             }
         }
         return sb.toString()
@@ -3026,11 +3032,24 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
             }
 
-            for (i in inner) {
-                val subject = i["subject"] as? Map<String, Any?>
+            val hasBanners = ((row["banner"] as? Map<*, *>)?.get("banners") as? List<*>)?.isNotEmpty() == true
+            val isBannerRow = rowType.contains("BANNER", ignoreCase = true) || hasBanners
 
-                if (subject != null) {
-                    realMovies.add(subject)
+            for (i in inner) {
+                val subjectMap = i["subject"] as? Map<String, Any?>
+
+                if (subjectMap != null) {
+                    val modSubject = subjectMap.toMutableMap()
+                    val wideImage = when (val img = i["image"] ?: i["horizontalPoster"] ?: i["banner"] ?: i["poster"]) {
+                        is Map<*, *> -> img["url"]?.toString()
+                        is String -> img
+                        else -> null
+                    }
+                    if (!wideImage.isNullOrEmpty()) {
+                        modSubject["backdrop"] = wideImage
+                        modSubject["horizontalPoster"] = wideImage
+                    }
+                    realMovies.add(modSubject)
 
                 } else if (i.containsKey("subjectId") || i.containsKey("id")) {
                     realMovies.add(i)
@@ -3045,13 +3064,18 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                 if (mapped.isNotEmpty()) {
                     val dl = (row["deepLink"] ?: "").toString()
                     val rId = (row["rankingListId"] ?: "").toString()
-                    sections.add(mapOf(
+                    val sectionData = mapOf(
                         "title" to title,
-                        "type" to (row["subjectType"] ?: row["type"] ?: "SUBJECTS_MOVIE"),
+                        "type" to (if (isBannerRow) "BANNER" else (row["subjectType"] ?: row["type"] ?: "SUBJECTS_MOVIE")),
                         "items" to mapped,
                         "deepLink" to dl,
                         "rankingListId" to rId
-                    ))
+                    )
+                    if (isBannerRow) {
+                        sections.add(0, sectionData)
+                    } else {
+                        sections.add(sectionData)
+                    }
                 }
 
             }
@@ -3188,6 +3212,31 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         val optimalPoster = com.example.util.ImageOptimizer.getOptimalUrl(posterUrl, 360)
 
+        var backdropUrl = ""
+        val backdropObj = itemData["backdrop"] ?: itemData["horizontalPoster"] ?: itemData["horizontalCover"] ?: item["image"] ?: item["banner"]
+        if (backdropObj is Map<*, *>) {
+            backdropUrl = backdropObj["url"]?.toString() ?: ""
+        } else if (backdropObj is String) {
+            backdropUrl = backdropObj
+        }
+        if (backdropUrl.startsWith("//")) {
+            backdropUrl = "https:$backdropUrl"
+        }
+        val optimalBackdrop = if (backdropUrl.isNotEmpty()) {
+            com.example.util.ImageOptimizer.getOptimalUrl(backdropUrl, 1080)
+        } else optimalPoster
+
+        val genreList = when (val g = itemData["genres"] ?: itemData["genre"] ?: itemData["tagList"] ?: itemData["categoryList"]) {
+            is List<*> -> g.mapNotNull {
+                when (it) {
+                    is Map<*, *> -> (it["name"] ?: it["title"])?.toString()
+                    else -> it?.toString()
+                }
+            }
+            is String -> g.split(",", "/", "•").map { it.trim() }.filter { it.isNotEmpty() }
+            else -> emptyList()
+        }
+
         return mapOf(
 
             "subjectId" to sid,
@@ -3201,6 +3250,12 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
             "poster" to optimalPoster,
 
             "cover" to optimalPoster,
+
+            "backdrop" to optimalBackdrop,
+
+            "horizontalPoster" to optimalBackdrop,
+
+            "genres" to genreList,
 
             "originalPoster" to posterUrl,
 
@@ -3250,6 +3305,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
             "FR" -> "Europe/Paris"
             "BE" -> "Europe/Brussels"
             "IT" -> "Europe/Rome"
+            "ID" -> "Asia/Jakarta"
             else -> "Asia/Kolkata"
         }
 
@@ -3386,6 +3442,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
             "RU" -> "ru"
             "FR", "BE" -> "fr"
             "IT" -> "it"
+            "ID" -> "id"
             else -> "en"
         }
 
@@ -3441,6 +3498,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
             "BE" -> "fr-BE,nl-BE,en;q=0.8"
 
             "IT" -> "it-IT,it;q=0.9,en;q=0.8"
+
+            "ID" -> "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
 
             else -> "en-US,en;q=0.9"
 

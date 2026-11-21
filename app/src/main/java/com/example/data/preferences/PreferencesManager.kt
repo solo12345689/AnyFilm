@@ -10,6 +10,7 @@ class PreferencesManager(context: Context) {
     companion object {
         const val PROVIDER_MOVIEBOX = "moviebox"
         const val PROVIDER_ANIFAM = "anifam"
+        const val PROVIDER_CASTLE = "castle"
         const val KEY_ACTIVE_PROVIDER = "active_provider"
         const val KEY_SP_CODE = "sp_code"
         const val KEY_LOCAL_ISO = "custom_local_iso"
@@ -20,6 +21,9 @@ class PreferencesManager(context: Context) {
         const val KEY_SESSION_ID_COOKIE = "session_id_cookie"
         const val KEY_ANIFAM_AUTH_TOKEN = "anifam_auth_token"
         const val KEY_ANIFAM_USER_INFO = "anifam_user_info"
+        const val KEY_CASTLE_AUTH_TOKEN = "castle_auth_token"
+        const val KEY_CASTLE_USER_ID = "castle_user_id"
+        const val KEY_CASTLE_USER_INFO = "castle_user_info"
     }
 
     var activeProvider: String
@@ -28,6 +32,9 @@ class PreferencesManager(context: Context) {
 
     val isAniFam: Boolean
         get() = activeProvider == PROVIDER_ANIFAM
+
+    val isCastle: Boolean
+        get() = activeProvider == PROVIDER_CASTLE
 
     fun getActiveCategories(provider: String = activeProvider): String? {
         val key = "active_categories_$provider"
@@ -49,6 +56,18 @@ class PreferencesManager(context: Context) {
     var anifamUserInfoJson: String?
         get() = prefs.getString(KEY_ANIFAM_USER_INFO, null)
         set(value) = prefs.edit().putString(KEY_ANIFAM_USER_INFO, value).apply()
+
+    var castleAuthToken: String?
+        get() = prefs.getString(KEY_CASTLE_AUTH_TOKEN, null)
+        set(value) = prefs.edit().putString(KEY_CASTLE_AUTH_TOKEN, value).apply()
+
+    var castleUserId: String?
+        get() = prefs.getString(KEY_CASTLE_USER_ID, null)
+        set(value) = prefs.edit().putString(KEY_CASTLE_USER_ID, value).apply()
+
+    var castleUserInfoJson: String?
+        get() = prefs.getString(KEY_CASTLE_USER_INFO, null)
+        set(value) = prefs.edit().putString(KEY_CASTLE_USER_INFO, value).apply()
 
     var spCode: String
         get() = prefs.getString(KEY_SP_CODE, "40401") ?: "40401"
@@ -96,6 +115,37 @@ class PreferencesManager(context: Context) {
     var defaultDownloadQuality: String
         get() = prefs.getString("default_download_quality", "Highest") ?: "Highest"
         set(value) = prefs.edit().putString("default_download_quality", value).apply()
+
+    var maxParallelDownloads: Int
+        get() = prefs.getInt("max_parallel_downloads", 3)
+        set(value) = prefs.edit().putInt("max_parallel_downloads", value).apply()
+
+    var maxConcurrentConnections: Int
+        get() = prefs.getInt("max_concurrent_connections", 10)
+        set(value) = prefs.edit().putInt("max_concurrent_connections", value).apply()
+
+    var premiumUnlockTimestamp: Long
+        get() = prefs.getLong("premium_unlock_timestamp", 0L)
+        set(value) = prefs.edit().putLong("premium_unlock_timestamp", value).apply()
+
+    fun isPremiumUnlocked(durationHours: Int = 12): Boolean {
+        val elapsed = System.currentTimeMillis() - premiumUnlockTimestamp
+        return elapsed < (durationHours * 3600 * 1000L)
+    }
+
+    fun unlockPremium() {
+        premiumUnlockTimestamp = System.currentTimeMillis()
+    }
+
+    fun getRemainingUnlockTimeFormatted(durationHours: Int = 12): String {
+        val elapsed = System.currentTimeMillis() - premiumUnlockTimestamp
+        val totalMs = durationHours * 3600 * 1000L
+        val remainingMs = totalMs - elapsed
+        if (remainingMs <= 0) return "Expired"
+        val hours = remainingMs / (3600 * 1000L)
+        val mins = (remainingMs % (3600 * 1000L)) / (60 * 1000L)
+        return if (hours > 0) "${hours}h ${mins}m left" else "${mins}m left"
+    }
 
     fun getDeletedAniFamAnimeIds(): MutableSet<String> {
         return prefs.getStringSet("anifam_deleted_history_anime_ids", emptySet())?.toMutableSet() ?: mutableSetOf()

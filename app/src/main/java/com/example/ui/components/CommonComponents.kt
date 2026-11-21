@@ -38,6 +38,12 @@ import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.ObsidianDark
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.CinematicRed
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.viewmodel.MovieViewModel
+import com.example.R
+import android.widget.Toast
+import androidx.compose.ui.text.style.TextAlign
 
 fun Modifier.shimmerEffect(): Modifier = composed {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -270,5 +276,141 @@ fun formatTime(milliseconds: Long): String {
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
     return String.format("%02d:%02d", minutes, seconds)
+}
+
+enum class SupportDialogState { INITIAL, TOO_EARLY, SUCCESS }
+
+@Composable
+fun SupportUnlockDialog(
+    viewModel: MovieViewModel,
+    onDismiss: () -> Unit,
+    onUnlocked: () -> Unit
+) {
+    val context = LocalContext.current
+    var dialogState by remember { mutableStateOf(SupportDialogState.INITIAL) }
+    var elapsedSeconds by remember { mutableStateOf(0L) }
+    var hasLaunchedBrowser by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && hasLaunchedBrowser) {
+                hasLaunchedBrowser = false
+                val (success, seconds) = viewModel.verifySupportAd(13)
+                elapsedSeconds = seconds
+                if (success) {
+                    dialogState = SupportDialogState.SUCCESS
+                } else {
+                    dialogState = SupportDialogState.TOO_EARLY
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.material3.Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            shape = RoundedCornerShape(20.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ObsidianCard)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Dynamic meme image
+                val imageRes = when (dialogState) {
+                    SupportDialogState.INITIAL -> R.drawable.img_support_puss
+                    SupportDialogState.TOO_EARLY -> R.drawable.img_support_before
+                    SupportDialogState.SUCCESS -> R.drawable.img_support_after
+                }
+
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(id = imageRes),
+                    contentDescription = "Support AnyFilm",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(14.dp)),
+                    contentScale = ContentScale.Crop
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Text(
+                    text = when (dialogState) {
+                        SupportDialogState.INITIAL -> "Unlock Castle & AniFam"
+                        SupportDialogState.TOO_EARLY -> "Almost there! 🥺"
+                        SupportDialogState.SUCCESS -> "You're Awesome! 🎉"
+                    },
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = when (dialogState) {
+                        SupportDialogState.INITIAL -> "Support AnyFilm by staying on our sponsor's page for at least 13 seconds in your browser to unlock 12 hours of unlimited streaming & downloads!"
+                        SupportDialogState.TOO_EARLY -> "Please stay on the sponsor page for at least 13 seconds so our sponsor can verify your visit.\n(You only stayed for ${elapsedSeconds}s)"
+                        SupportDialogState.SUCCESS -> "12 Hours of unlimited Castle & AniFam access has been unlocked! Thank you for supporting AnyFilm ❤️"
+                    },
+                    fontSize = 13.sp,
+                    color = if (dialogState == SupportDialogState.TOO_EARLY) CinematicRed else TextSecondary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 18.sp
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (dialogState != SupportDialogState.SUCCESS) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
+                        ) {
+                            Text("Cancel", fontSize = 14.sp)
+                        }
+
+                        androidx.compose.material3.Button(
+                            onClick = {
+                                hasLaunchedBrowser = true
+                                viewModel.launchSupportAd(context)
+                            },
+                            modifier = Modifier.weight(1.3f).height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CinematicRed)
+                        ) {
+                            Text("❤️ Support", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                        }
+                    } else {
+                        androidx.compose.material3.Button(
+                            onClick = onUnlocked,
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
+                        ) {
+                            Text("🚀 Enjoy Streaming (12h)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 

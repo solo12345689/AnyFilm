@@ -16,6 +16,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Anti-tamper & Anti-Frida environment check
+        if (com.example.util.SecurityGuard.isFridaOrHookDetected()) {
+            finishAffinity()
+            return
+        }
         
         try {
             com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)

@@ -494,7 +494,11 @@ fun SettingsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Image(
                                     painter = painterResource(
-                                        id = if (viewModel.isAniFam) R.drawable.ic_provider_anifam else R.drawable.ic_provider_moviebox
+                                        id = when {
+                                            viewModel.isCastle -> R.drawable.ic_provider_castle
+                                            viewModel.isAniFam -> R.drawable.ic_provider_anifam
+                                            else -> R.drawable.ic_provider_moviebox
+                                        }
                                     ),
                                     contentDescription = "Active Provider",
                                     modifier = Modifier
@@ -510,7 +514,11 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = if (viewModel.isAniFam) "AniFam" else "MovieBox",
+                                        text = when {
+                                            viewModel.isCastle -> "Castle"
+                                            viewModel.isAniFam -> "AniFam"
+                                            else -> "MovieBox"
+                                        },
                                         fontSize = 12.sp,
                                         color = TextSecondary
                                     )
@@ -580,7 +588,13 @@ fun SettingsScreen(
                                     onDismiss = { showW2GScreen = false }
                                 )
                             }
-                        } else {
+
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.06f),
+                                thickness = 1.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        } else if (!viewModel.isCastle) {
                             // Location Selection Row (MovieBox only)
                             Row(
                                 modifier = Modifier
@@ -613,6 +627,7 @@ fun SettingsScreen(
                                                 "it" -> "Italy"
                                                 "br" -> "Brazil"
                                                 "ru" -> "Russia"
+                                                "id" -> "Indonesia"
                                                 else -> "India"
                                             },
                                             fontSize = 12.sp,
@@ -627,13 +642,13 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                        }
 
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.06f),
+                                thickness = 1.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
 
                         // Manage Categories Row
                         Row(
@@ -675,6 +690,156 @@ fun SettingsScreen(
                         }
 
 
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Section Label: DOWNLOAD PREFERENCES
+                Text(
+                    text = "DOWNLOAD PREFERENCES",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary.copy(alpha = 0.8f),
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp, horizontal = 16.dp)
+                    ) {
+                        // Parallel Downloads
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CallSplit,
+                                contentDescription = "Parallel downloads",
+                                tint = TextPrimary,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .rotate(180f)
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    text = "Parallel downloads",
+                                    fontSize = 15.sp,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "How many different items that can be downloaded in parallel",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Slider(
+                                value = viewModel.maxParallelDownloads.toFloat(),
+                                onValueChange = { viewModel.setParallelDownloads(it.toInt()) },
+                                valueRange = 1f..10f,
+                                steps = 8,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                )
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text(
+                                text = "${viewModel.maxParallelDownloads}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                modifier = Modifier.width(28.dp),
+                                textAlign = TextAlign.End
+                            )
+                        }
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.06f),
+                            thickness = 1.dp,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+
+                        // Concurrent Connections
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MergeType,
+                                contentDescription = "Concurrent connections",
+                                tint = TextPrimary,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .rotate(180f)
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    text = "Concurrent connections",
+                                    fontSize = 15.sp,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "How many concurrent connections each download can use while downloading",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Slider(
+                                value = viewModel.maxConcurrentConnections.toFloat(),
+                                onValueChange = { viewModel.setConcurrentConnections(it.toInt()) },
+                                valueRange = 1f..32f,
+                                steps = 30,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                )
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text(
+                                text = "${viewModel.maxConcurrentConnections}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                modifier = Modifier.width(28.dp),
+                                textAlign = TextAlign.End
+                            )
+                        }
                     }
                 }
 
@@ -784,8 +949,8 @@ fun SettingsScreen(
                                     )
                                     val appVersion = remember {
                                         try {
-                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.4"
-                                        } catch (e: Exception) { "4.4" }
+                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.5"
+                                        } catch (e: Exception) { "4.5" }
                                     }
                                     Text(
                                         text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
@@ -820,19 +985,31 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 val providers = listOf(
                                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam)
+                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
+                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle)
                                 )
                                 providers.forEach { prov ->
                                     val isSelected = viewModel.activeProvider == prov.first
+                                    val isMovieBox = prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX
+                                    val isUnlocked = isMovieBox || viewModel.refreshPremiumUnlockStatus()
+
+                                    val onSelect = {
+                                        if (isUnlocked) {
+                                            viewModel.switchProvider(prov.first)
+                                            showProviderDialog = false
+                                        } else {
+                                            viewModel.pendingProviderSwitch = prov.first
+                                            viewModel.showSupportDialog = true
+                                            showProviderDialog = false
+                                        }
+                                    }
+
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (isSelected) CinematicRed.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
-                                            .clickable {
-                                                viewModel.switchProvider(prov.first)
-                                                showProviderDialog = false
-                                            }
+                                            .clickable { onSelect() }
                                             .padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
@@ -846,19 +1023,43 @@ fun SettingsScreen(
                                                     .clip(RoundedCornerShape(8.dp))
                                             )
                                             Spacer(modifier = Modifier.width(14.dp))
-                                            Text(
-                                                text = prov.second,
-                                                color = TextPrimary,
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                                            Column {
+                                                Text(
+                                                    text = prov.second,
+                                                    color = TextPrimary,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                if (!isMovieBox) {
+                                                    if (isUnlocked) {
+                                                        Text(
+                                                            text = "Unlocked (${viewModel.getRemainingUnlockTimeFormatted()})",
+                                                            fontSize = 11.sp,
+                                                            color = Color(0xFF4CAF50),
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                    } else {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Lock,
+                                                                contentDescription = "Locked",
+                                                                tint = TextSecondary,
+                                                                modifier = Modifier.size(11.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(3.dp))
+                                                            Text(
+                                                                text = "12h Pass (Free)",
+                                                                fontSize = 11.sp,
+                                                                color = TextSecondary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                         RadioButton(
                                             selected = isSelected,
-                                            onClick = {
-                                                viewModel.switchProvider(prov.first)
-                                                showProviderDialog = false
-                                            },
+                                            onClick = { onSelect() },
                                             colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
                                         )
                                     }
@@ -883,7 +1084,8 @@ fun SettingsScreen(
                                     Triple("20601", "be", "Belgium"),
                                     Triple("22201", "it", "Italy"),
                                     Triple("72402", "br", "Brazil"),
-                                    Triple("25001", "ru", "Russia")
+                                    Triple("25001", "ru", "Russia"),
+                                    Triple("51010", "id", "Indonesia")
                                 )
                                 regions.forEach { reg ->
                                     val isSelected = viewModel.customMcc == reg.first && viewModel.customCountryIso == reg.second

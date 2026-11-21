@@ -92,24 +92,47 @@ fun OttHubScreen(
     LaunchedEffect(platform.id, reloadTrigger) {
         isLoadingHub = true
         try {
-            coroutineScope {
-                val dTopMovies = async { TmdbOttService.getTopMovies(platform) }
-                val dTopShows = async { TmdbOttService.getTopShows(platform) }
-                val dRecent = async { TmdbOttService.getRecentlyAdded(platform) }
-                val dPopularShows = async { TmdbOttService.getPopularShows(platform) }
-                val dAction = async { TmdbOttService.getGenreContent(platform, 28) }
-                val dComedy = async { TmdbOttService.getGenreContent(platform, 35) }
-                val dDrama = async { TmdbOttService.getGenreContent(platform, 18) }
-                val dThriller = async { TmdbOttService.getGenreContent(platform, 53) }
+            if (platform.castlePlatformId != null) {
+                coroutineScope {
+                    val pid = platform.castlePlatformId
+                    val dAll = async { com.example.data.network.CastleNetworkClient.getOttContent(pid, page = 1, size = 30) }
+                    val dMovies = async { com.example.data.network.CastleNetworkClient.getOttFilteredContent(pid, typeId = 2, size = 20) }
+                    val dShows = async { com.example.data.network.CastleNetworkClient.getOttFilteredContent(pid, typeId = 1, size = 20) }
+                    val dAction = async { com.example.data.network.CastleNetworkClient.getOttFilteredContent(pid, genreId = 1003, size = 20) }
+                    val dComedy = async { com.example.data.network.CastleNetworkClient.getOttFilteredContent(pid, genreId = 1006, size = 20) }
+                    val dDrama = async { com.example.data.network.CastleNetworkClient.getOttFilteredContent(pid, genreId = 1004, size = 20) }
+                    val dThriller = async { com.example.data.network.CastleNetworkClient.getOttFilteredContent(pid, genreId = 1005, size = 20) }
 
-                topMovies = dTopMovies.await()
-                topShows = dTopShows.await()
-                recentMovies = dRecent.await()
-                popularShows = dPopularShows.await()
-                actionContent = dAction.await()
-                comedyContent = dComedy.await()
-                dramaContent = dDrama.await()
-                thrillerContent = dThriller.await()
+                    val allList = dAll.await()
+                    topMovies = dMovies.await().ifEmpty { allList.filter { !it.isTvShow } }
+                    topShows = dShows.await().ifEmpty { allList.filter { it.isTvShow } }
+                    recentMovies = allList.take(15)
+                    popularShows = topShows.take(15)
+                    actionContent = dAction.await()
+                    comedyContent = dComedy.await()
+                    dramaContent = dDrama.await()
+                    thrillerContent = dThriller.await()
+                }
+            } else {
+                coroutineScope {
+                    val dTopMovies = async { TmdbOttService.getTopMovies(platform) }
+                    val dTopShows = async { TmdbOttService.getTopShows(platform) }
+                    val dRecent = async { TmdbOttService.getRecentlyAdded(platform) }
+                    val dPopularShows = async { TmdbOttService.getPopularShows(platform) }
+                    val dAction = async { TmdbOttService.getGenreContent(platform, 28) }
+                    val dComedy = async { TmdbOttService.getGenreContent(platform, 35) }
+                    val dDrama = async { TmdbOttService.getGenreContent(platform, 18) }
+                    val dThriller = async { TmdbOttService.getGenreContent(platform, 53) }
+
+                    topMovies = dTopMovies.await()
+                    topShows = dTopShows.await()
+                    recentMovies = dRecent.await()
+                    popularShows = dPopularShows.await()
+                    actionContent = dAction.await()
+                    comedyContent = dComedy.await()
+                    dramaContent = dDrama.await()
+                    thrillerContent = dThriller.await()
+                }
             }
         } catch (_: Exception) {
         } finally {
@@ -127,8 +150,12 @@ fun OttHubScreen(
         isSearching = true
         delay(400)
         try {
-            val results = TmdbOttService.searchPlatform(platform, searchQuery.trim())
-            searchResults = results
+            if (platform.castlePlatformId != null) {
+                searchResults = com.example.data.network.CastleNetworkClient.search(searchQuery.trim())
+            } else {
+                val results = TmdbOttService.searchPlatform(platform, searchQuery.trim())
+                searchResults = results
+            }
         } catch (_: Exception) {
             searchResults = emptyList()
         } finally {
@@ -198,7 +225,7 @@ fun OttHubScreen(
                         Image(
                             painter = painterResource(id = platform.iconRes),
                             contentDescription = platform.name,
-                            contentScale = ContentScale.Fit,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(RoundedCornerShape(7.dp))
@@ -248,8 +275,8 @@ fun OttHubScreen(
                     Image(
                         painter = painterResource(id = platform.iconRes),
                         contentDescription = platform.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(26.dp)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
                     )
                 }
 
@@ -343,7 +370,7 @@ fun OttHubScreen(
                                 Image(
                                     painter = painterResource(id = platform.iconRes),
                                     contentDescription = platform.name,
-                                    contentScale = ContentScale.Fit,
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(RoundedCornerShape(7.dp))
@@ -703,7 +730,7 @@ fun OttSearchContent(
             Image(
                 painter = painterResource(id = platform.iconRes),
                 contentDescription = platform.name,
-                contentScale = ContentScale.Fit,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(7.dp))
