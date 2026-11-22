@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -428,7 +430,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 val uniqueSectionItems = section.items.distinctBy { it.id }
-                                itemsIndexed(uniqueSectionItems, key = { itemIdx, movie -> "${movie.id}_$itemIdx" }) { _, movie ->
+                                items(uniqueSectionItems, key = { it.id }) { movie ->
                                     MovieGridItem(movie) {
                                         viewModel.selectSubject(movie)
                                     }
@@ -565,6 +567,7 @@ fun AllCatalogScreen(
 
     var catalogItems by remember(section) { mutableStateOf<List<com.example.data.model.MovieSubject>>(emptyList()) }
     var isLoadingCatalog by remember(section) { mutableStateOf(false) }
+    var isAppendingPage by remember(section) { mutableStateOf(false) }
     var currentPage by remember(section) { mutableStateOf(1) }
     var canLoadMore by remember(section) { mutableStateOf(true) }
 
@@ -590,6 +593,9 @@ fun AllCatalogScreen(
                 val fullList = viewModel.getAniFamBrowseForSection(section, page = 1)
                 if (fullList.isNotEmpty()) {
                     catalogItems = fullList
+                    if (fullList.size < 10) {
+                        canLoadMore = false
+                    }
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -621,37 +627,39 @@ fun AllCatalogScreen(
 
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
 
-    // Smooth, reliable infinite scroll trigger
-    val shouldLoadMore by remember(isAniFamBrowse, canLoadMore, isLoadingCatalog) {
-        derivedStateOf {
-            if (!isAniFamBrowse || !canLoadMore || isLoadingCatalog) {
-                false
-            } else {
-                val layoutInfo = gridState.layoutInfo
-                val totalItems = layoutInfo.totalItemsCount
-                val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                totalItems > 0 && lastVisibleIndex >= totalItems - 6
-            }
-        }
-    }
+    // Smooth, reliable infinite scroll trigger using snapshotFlow without cancellation loops
+    LaunchedEffect(gridState, isAniFamBrowse, section) {
+        if (!isAniFamBrowse || section == null) return@LaunchedEffect
 
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore && isAniFamBrowse && canLoadMore && !isLoadingCatalog && section != null) {
-            isLoadingCatalog = true
-            try {
-                val nextPage = currentPage + 1
-                val moreItems = viewModel.getAniFamBrowseForSection(section, page = nextPage)
-                if (moreItems.isNotEmpty()) {
-                    currentPage = nextPage
-                    catalogItems = (catalogItems.ifEmpty { section.items } + moreItems).distinctBy { it.id }
-                } else {
+        snapshotFlow {
+            val layoutInfo = gridState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            totalItems > 0 && lastVisibleIndex >= totalItems - 6
+        }
+        .distinctUntilChanged()
+        .collect { shouldLoad ->
+            if (shouldLoad && canLoadMore && !isAppendingPage && !isLoadingCatalog) {
+                isAppendingPage = true
+                try {
+                    val nextPage = currentPage + 1
+                    val moreItems = viewModel.getAniFamBrowseForSection(section, page = nextPage)
+                    if (moreItems.isNotEmpty()) {
+                        currentPage = nextPage
+                        val currentList = if (catalogItems.isNotEmpty()) catalogItems else (section.items ?: emptyList())
+                        catalogItems = (currentList + moreItems).distinctBy { it.id }
+                        if (moreItems.size < 10) {
+                            canLoadMore = false
+                        }
+                    } else {
+                        canLoadMore = false
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     canLoadMore = false
+                } finally {
+                    isAppendingPage = false
                 }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                canLoadMore = false
-            } finally {
-                isLoadingCatalog = false
             }
         }
     }
@@ -686,7 +694,7 @@ fun AllCatalogScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (isLoadingCatalog) {
+            if (isLoadingCatalog || isAppendingPage) {
                 Spacer(modifier = Modifier.width(10.dp))
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
@@ -719,17 +727,20 @@ fun AllCatalogScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(
+                items(
                     items = displayList,
-                    key = { index, movie -> "${movie.id}_$index" }
-                ) { _, movie ->
+                    key = { it.id }
+                ) { movie ->
                     MovieGridItem(movie = movie, modifier = Modifier.fillMaxWidth()) {
                         viewModel.selectSubject(movie)
                     }
                 }
 
-                if (isLoadingCatalog && displayList.isNotEmpty()) {
-                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(3) }) {
+                if ((isLoadingCatalog || isAppendingPage) && displayList.isNotEmpty()) {
+                    item(
+                        key = "anifam_catalog_loading_indicator",
+                        span = { androidx.compose.foundation.lazy.grid.GridItemSpan(3) }
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

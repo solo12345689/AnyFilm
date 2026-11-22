@@ -1834,12 +1834,14 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         var movieTitle: String = ""
 
+                        var detailData: Map<String, Any?>? = null
+
                         try {
                             val detailResponseRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to subjectId))
 
                             val detailResponse = parseJsonToMap(detailResponseRaw)
 
-                            val detailData = detailResponse["data"] as? Map<String, Any?>
+                            detailData = detailResponse["data"] as? Map<String, Any?>
 
                             movieTitle = (detailData?.get("title") ?: detailData?.get("name") ?: detailData?.get("subjectName") ?: detailData?.get("title_en") ?: "").toString()
 
@@ -1882,6 +1884,20 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         var finalResourceId: String? = null
 
+                        var seasonSpecificSubjectId: String? = null
+
+                        if (!isMovie) {
+                            val requestedSe = season.toIntOrNull() ?: 1
+                            if (requestedSe > 1) {
+                                val seasonsInDetail = (detailData?.get("seasons") as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
+                                val targetSeasonObj = seasonsInDetail.find {
+                                    val sNum = (it["se"] ?: it["season"] ?: it["seasonNumber"])?.toString()?.toIntOrNull()
+                                    sNum == requestedSe
+                                }
+                                seasonSpecificSubjectId = targetSeasonObj?.get("subjectId")?.toString()?.takeIf { it.isNotEmpty() && it != "0" && it != subjectId }
+                            }
+                        }
+
                         if (resourceId != null) {
                             if (resourceId.startsWith("dub_")) {
                                 finalSubjectId = resourceId.substringAfter("dub_")
@@ -1894,6 +1910,21 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                             }
 
+                        } else if (!seasonSpecificSubjectId.isNullOrEmpty()) {
+                            finalSubjectId = seasonSpecificSubjectId
+                        }
+
+                        if (finalSubjectId != subjectId) {
+                            try {
+                                val dubDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to finalSubjectId))
+                                val dubDetailResponse = parseJsonToMap(dubDetailRaw)
+                                val dubDetailData = dubDetailResponse["data"] as? Map<String, Any?>
+                                val dubDetectors = dubDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
+                                if (dubDetectors.isNotEmpty()) {
+                                    allDetectors = dubDetectors
+                                    subResourceId = dubDetectors[0]["resourceId"]?.toString() ?: finalSubjectId
+                                }
+                            } catch (_: Exception) {}
                         }
 
                         val resSe = if (isMovie) null else season
@@ -1950,16 +1981,47 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                 val ugcStreams = mutableListOf<Map<String, Any?>>()
                                 var foundTargetInCollection = false
 
-                                // Candidate subject IDs: First try finalSubjectId, then try mainSubjectId (Original Anime) if different
-                                val candidateSubjectIds = mutableListOf(finalSubjectId)
+                                // Candidate subject IDs: First try seasonSpecificSubjectId (if any), then finalSubjectId, then mainSubjectId
+                                val candidateSubjectIds = mutableListOf<String>()
+                                if (!seasonSpecificSubjectId.isNullOrEmpty() && !candidateSubjectIds.contains(seasonSpecificSubjectId)) {
+                                    candidateSubjectIds.add(seasonSpecificSubjectId)
+                                }
+                                if (!candidateSubjectIds.contains(finalSubjectId)) {
+                                    candidateSubjectIds.add(finalSubjectId)
+                                }
                                 if (mainSubjectId != finalSubjectId && !candidateSubjectIds.contains(mainSubjectId)) {
                                     candidateSubjectIds.add(mainSubjectId)
                                 }
 
-                                val epExactRegex = Regex("""(?i)(?:s0*${targetSeNum}\s*)?(?:ep|episode|e|#|\s|^)0*${targetEpNum}(?:[^\d]|$)""")
-
                                 for (candSubId in candidateSubjectIds) {
                                     if (foundTargetInCollection) break
+
+                                    val isSpecificSeasonSubject = (!seasonSpecificSubjectId.isNullOrEmpty() && candSubId == seasonSpecificSubjectId)
+
+                                    // 1. Calculate cumulative episode offset using season-info/v2 for multi-season shows
+                                    var cumulativeOffset = 0
+                                    if (!isMovie && targetSeNum > 1 && !isSpecificSeasonSubject) {
+                                        try {
+                                            val sinfoRaw = makeOfficialRequest(
+                                                "GET",
+                                                "/wefeed-mobile-bff/subject-api/season-info/v2",
+                                                mapOf("subjectId" to subjectId)
+                                            )
+                                            val sinfoMap = parseJsonToMap(sinfoRaw)
+                                            val sinfoData = sinfoMap["data"] as? Map<String, Any?> ?: sinfoMap
+                                            val sinfoSeasons = (sinfoData["seasons"] ?: sinfoData["seasonList"] ?: sinfoData["list"]) as? List<Map<String, Any?>> ?: emptyList()
+                                            for (s in sinfoSeasons) {
+                                                val sNum = (s["se"] ?: s["seasonNumber"] ?: s["season"])?.toString()?.toIntOrNull() ?: 0
+                                                val maxEp = (s["maxEp"] ?: s["max_ep"] ?: s["allEp"])?.toString()?.toIntOrNull() ?: 0
+                                                if (sNum in 1 until targetSeNum) {
+                                                    cumulativeOffset += maxEp
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            Log.w("LocalMovieBoxServer", "Failed to compute cumulative offset: ${e.message}")
+                                        }
+                                    }
+                                    val targetIndex = if (cumulativeOffset > 0) cumulativeOffset + targetEpNum else targetEpNum
 
                                     val ugcFirstRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/ugc/video/first-by-subject", mapOf("subjectId" to candSubId))
                                     val ugcFirstMap = parseJsonToMap(ugcFirstRaw)
@@ -1971,7 +2033,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                     val totalPages = maxOf(1, ((totalVideos - 1) / 50) + 1)
 
                                     if (!collectionId.isNullOrEmpty()) {
-                                        val primaryPage = maxOf(1, minOf(totalPages, ((targetEpNum - 1) / 50) + 1))
+                                        val primaryPage = maxOf(1, minOf(totalPages, ((targetIndex - 1) / 50) + 1))
                                         val pagesToTry = mutableListOf(primaryPage)
                                         for (p in listOf(primaryPage - 1, primaryPage + 1, primaryPage - 2, primaryPage + 2, primaryPage - 3, primaryPage + 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)) {
                                             if (p in 1..totalPages && !pagesToTry.contains(p)) {
@@ -1995,22 +2057,103 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                             }
 
                                             for (item in ugcItems) {
-                                                val itemEp = item["episode"] ?: item["ep"] ?: item["episodeNumber"] ?: item["order"] ?: item["seq"]
-                                                if (itemEp != null && itemEp.toString().toIntOrNull() == targetEpNum) {
-                                                    targetItem = item
-                                                    break
+                                                val epTitle = (item["epTitle"] ?: "").toString()
+                                                val title = (item["title"] ?: "").toString()
+                                                val itemSe = (item["se"] ?: item["season"] ?: item["seasonNumber"])?.toString()?.toIntOrNull()
+                                                val itemEp = (item["episode"] ?: item["ep"] ?: item["episodeNumber"])?.toString()?.toIntOrNull()
+                                                val itemOrder = (item["order"] ?: item["seq"])?.toString()?.toIntOrNull()
+
+                                                var isMatch = false
+
+                                                val seEpRegex = Regex("""(?i)(?:s|season)\s*0*(\d+)\s*(?:ep|episode|e|#|x|\.)\s*0*(\d+)""")
+                                                val xPattern = Regex("""(?i)\b0*(\d+)x0*(\d+)\b""")
+
+                                                // 1. Check epTitle first (most specific), then check title after stripping multi-season range tags like S1-S2, S01-S09
+                                                val m1 = seEpRegex.find(epTitle) ?: xPattern.find(epTitle) ?: run {
+                                                    val cleanTitle = Regex("""(?i)\bs\d+\s*-\s*s\d+\b""").replace(title, "")
+                                                    seEpRegex.find(cleanTitle) ?: xPattern.find(cleanTitle)
                                                 }
 
-                                                val epTitle = item["epTitle"]?.toString() ?: ""
-                                                val title = item["title"]?.toString() ?: ""
+                                                if (m1 != null) {
+                                                    val s = m1.groupValues[1].toIntOrNull()
+                                                    val e = m1.groupValues[2].toIntOrNull()
+                                                    if (s != null && e != null) {
+                                                        if (s == targetSeNum && e == targetEpNum) {
+                                                            isMatch = true
+                                                        } else {
+                                                            // Explicitly belongs to another season or episode -> SKIP
+                                                            continue
+                                                        }
+                                                    }
+                                                }
 
-                                                if (epExactRegex.containsMatchIn(epTitle) || epExactRegex.containsMatchIn(title)) {
+                                                if (!isMatch && itemSe != null) {
+                                                    if (itemSe == targetSeNum) {
+                                                        if (itemEp != null && itemEp == targetEpNum) {
+                                                            isMatch = true
+                                                        }
+                                                    } else {
+                                                        // Explicitly marked with another season -> SKIP
+                                                        continue
+                                                    }
+                                                }
+
+                                                if (!isMatch && cumulativeOffset > 0) {
+                                                    if (itemOrder != null && itemOrder == targetIndex) {
+                                                        isMatch = true
+                                                    } else if (itemEp != null && itemEp == targetIndex) {
+                                                        isMatch = true
+                                                    } else {
+                                                        val epRegex = Regex("""(?i)(?:ep|episode|e|#|\b)0*${targetIndex}(?:[^\d]|$)""")
+                                                        if (epRegex.containsMatchIn(epTitle) || epRegex.containsMatchIn(title)) {
+                                                            isMatch = true
+                                                        }
+                                                    }
+                                                }
+
+                                                if (!isMatch && isSpecificSeasonSubject) {
+                                                    if (itemEp != null && itemEp == targetEpNum) {
+                                                        isMatch = true
+                                                    } else if (itemOrder != null && itemOrder == targetEpNum) {
+                                                        isMatch = true
+                                                    }
+                                                }
+
+                                                if (!isMatch) {
+                                                    if (targetSeNum == 1) {
+                                                        val otherSeasonRegex = Regex("""(?i)(?:s|season)\s*0*([2-9]|\d{2,})""")
+                                                        val mentionsOtherSeason = otherSeasonRegex.containsMatchIn(title) || otherSeasonRegex.containsMatchIn(epTitle)
+                                                        if (!mentionsOtherSeason) {
+                                                            if (itemEp != null && itemEp == targetEpNum) {
+                                                                isMatch = true
+                                                            } else if (itemOrder != null && itemOrder == targetEpNum) {
+                                                                isMatch = true
+                                                            } else {
+                                                                val epOnlyRegex = Regex("""(?i)(?:ep|episode|e|#|\b)0*${targetEpNum}(?:[^\d]|$)""")
+                                                                if (epOnlyRegex.containsMatchIn(epTitle) || epOnlyRegex.containsMatchIn(title)) {
+                                                                    isMatch = true
+                                                                }
+                                                            }
+                                                        }
+                                                    } else {
+                                                        val cleanTitle = Regex("""(?i)\bs\d+\s*-\s*s\d+\b""").replace(title, "")
+                                                        val seasonStrictRegex = Regex("""(?i)(?:s|season)\s*0*${targetSeNum}(?:[^\d]|$)""")
+                                                        val epStrictRegex = Regex("""(?i)(?:ep|episode|e|#|\b)0*${targetEpNum}(?:[^\d]|$)""")
+                                                        if ((seasonStrictRegex.containsMatchIn(cleanTitle) || seasonStrictRegex.containsMatchIn(epTitle)) &&
+                                                            (epStrictRegex.containsMatchIn(cleanTitle) || epStrictRegex.containsMatchIn(epTitle))) {
+                                                            isMatch = true
+                                                        }
+                                                    }
+                                                }
+
+                                                if (isMatch) {
                                                     targetItem = item
+                                                    Log.i("LocalMovieBoxServer", "UGC MATCH FOUND: S${targetSeNum}E${targetEpNum} -> title='${item["title"]}', epTitle='${item["epTitle"]}', order=$itemOrder, ep=$itemEp")
                                                     break
                                                 }
                                             }
 
-                                            if (targetItem == null && targetEpNum == 1 && p == 1 && ugcItems.isNotEmpty()) {
+                                            if (targetItem == null && targetSeNum == 1 && targetEpNum == 1 && p == 1 && ugcItems.isNotEmpty()) {
                                                 targetItem = ugcItems[0]
                                             }
 
@@ -2054,7 +2197,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                     }
 
                                     // Single video fallback: ONLY for Movies or Ep 1 if collection didn't yield anything
-                                    if (!foundTargetInCollection && !ugcVidId.isNullOrEmpty() && (isMovie || targetEpNum == 1)) {
+                                    if (!foundTargetInCollection && !ugcVidId.isNullOrEmpty() && (isMovie || (targetSeNum == 1 && targetEpNum == 1) || isSpecificSeasonSubject)) {
                                         val ugcDlRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/ugc/video/download", mapOf("ugcVideoId" to ugcVidId))
                                         val ugcDlMap = parseJsonToMap(ugcDlRaw)
                                         val ugcDlData = ugcDlMap["data"] as? Map<String, Any?>
@@ -2094,7 +2237,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                                     // Engine 2: Cloud Sniffer Engine (/sniff/config) via /subject-api/resource
                                     try {
-                                        val page = maxOf(0, (targetEpNum - 1) / 20)
+                                        val effectiveEp = if (cumulativeOffset > 0) targetIndex else targetEpNum
+                                        val page = maxOf(0, (effectiveEp - 1) / 20)
                                         val pagesToSniff = mutableListOf(page)
                                         for (p in listOf(page - 1, page + 1, page + 2)) {
                                             if (p >= 0 && !pagesToSniff.contains(p)) {
@@ -2114,8 +2258,24 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                             if (resItems.isEmpty() && p > page) break
 
                                             for (it in resItems) {
-                                                val itEp = it["ep"] ?: it["episode"]
-                                                if (itEp != null && itEp.toString().toIntOrNull() == targetEpNum) {
+                                                val itEp = (it["ep"] ?: it["episode"])?.toString()?.toIntOrNull()
+                                                val itSe = (it["se"] ?: it["season"])?.toString()?.toIntOrNull()
+                                                val itOrder = (it["order"] ?: it["seq"])?.toString()?.toIntOrNull()
+
+                                                var snifferMatch = false
+                                                if (itSe != null && itSe == targetSeNum && itEp == targetEpNum) {
+                                                    snifferMatch = true
+                                                } else if (itSe != null && itSe != targetSeNum) {
+                                                    continue
+                                                } else if (cumulativeOffset > 0 && (itEp == effectiveEp || itOrder == effectiveEp)) {
+                                                    snifferMatch = true
+                                                } else if (isSpecificSeasonSubject && (itEp == targetEpNum || itOrder == targetEpNum)) {
+                                                    snifferMatch = true
+                                                } else if (targetSeNum == 1 && (itSe == null || itSe == 1) && itEp == targetEpNum) {
+                                                    snifferMatch = true
+                                                }
+
+                                                if (snifferMatch) {
                                                     val sourceUrl = (it["sourceUrl"] ?: it["resourceLink"])?.toString() ?: ""
                                                     if (sourceUrl.isNotEmpty() && !sourceUrl.contains("macdn.aoneroom.com") && !sourceUrl.contains("b164fbfb43")) {
                                                         val sniffRaw = makeOfficialRequest(
@@ -2139,7 +2299,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                                                 "id" to (it["resourceId"]?.toString() ?: System.currentTimeMillis().toString()),
                                                                 "format" to "MP4"
                                                             ))
-                                                            Log.i("LocalMovieBoxServer", "SNIFFER SUCCESS: Recovered stream for ep $targetEpNum (${snRes}p): $dlUrl")
+                                                            Log.i("LocalMovieBoxServer", "SNIFFER SUCCESS: Recovered stream for S${targetSeNum}E${targetEpNum} (${snRes}p): $dlUrl")
                                                         }
                                                     }
                                                 }
@@ -2152,6 +2312,19 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                     // Engine 3: Movie detector sniffer
                                     if (isMovie) {
                                         for (d in allDetectors) {
+                                            val resList = d["resolutionList"] as? List<Map<String, Any?>> ?: emptyList()
+                                            for (rItem in resList) {
+                                                val rLink = (rItem["resourceLink"] ?: rItem["url"] ?: rItem["sourceUrl"])?.toString() ?: ""
+                                                if (rLink.isNotEmpty() && !rLink.contains("macdn.aoneroom.com") && !rLink.contains("b164fbfb43") && !ugcStreams.any { it["url"] == rLink }) {
+                                                    val rNum = (rItem["resolution"] ?: rItem["quality"] ?: 1080).toString().filter { it.isDigit() }.toIntOrNull() ?: 1080
+                                                    val mutableR = rItem.toMutableMap()
+                                                    mutableR["url"] = rLink
+                                                    mutableR["resolution"] = rNum
+                                                    mutableR["quality"] = "${rNum}p"
+                                                    mutableR["format"] = "MP4"
+                                                    ugcStreams.add(mutableR)
+                                                }
+                                            }
                                             val directDl = d["downloadUrl"]?.toString() ?: ""
                                             val rLink = (d["resourceLink"] ?: d["sourceUrl"])?.toString() ?: ""
                                             if (directDl.isNotEmpty() && !directDl.contains("macdn.aoneroom.com") && !directDl.contains("b164fbfb43") && !ugcStreams.any { it["url"] == directDl }) {
@@ -2183,6 +2356,11 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                                 } catch (_: Exception) {}
                                             }
                                         }
+                                    }
+
+                                    // Break if the requested candidate already resolved valid streams
+                                    if (ugcStreams.isNotEmpty()) {
+                                        break
                                     }
                                 }
 
@@ -2319,202 +2497,166 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                         val subtitlesMapped = mutableListOf<Map<String, Any?>>()
 
-                        // Helper to fetch and extract captions for a given subjectId + resourceId
+                        // 1. Primary: Fetch episode-accurate stream captions via get-stream-captions using streamId from play-info/v2
+                        val streamIdsToTry = mutableListOf<String>()
+                        val rawStreamsForSubs = (data["streamList"] as? List<Map<String, Any?>> ?: data["streams"] as? List<Map<String, Any?>> ?: emptyList())
+                        for (st in rawStreamsForSubs) {
+                            val sId = (st["id"] ?: st["streamId"])?.toString()
+                            if (!sId.isNullOrEmpty() && !streamIdsToTry.contains(sId)) {
+                                streamIdsToTry.add(sId)
+                            }
+                        }
 
+                        val candidateSubIdsForSubs = mutableListOf(finalSubjectId)
+                        if (mainSubjectId != finalSubjectId && !candidateSubIdsForSubs.contains(mainSubjectId)) {
+                            candidateSubIdsForSubs.add(mainSubjectId)
+                        }
+
+                        for (candSubId in candidateSubIdsForSubs) {
+                            for (sId in streamIdsToTry) {
+                                try {
+                                    val streamCapRaw = makeOfficialRequest(
+                                        "GET",
+                                        "/wefeed-mobile-bff/subject-api/get-stream-captions",
+                                        mapOf("subjectId" to candSubId, "streamId" to sId)
+                                    )
+                                    val streamCapMap = parseJsonToMap(streamCapRaw)
+                                    val streamCapData = streamCapMap["data"] as? Map<String, Any?> ?: emptyMap()
+                                    val extList = (streamCapData["extCaptions"] ?: streamCapData["list"] ?: emptyList<Any?>()) as? List<Map<String, Any?>> ?: emptyList()
+                                    for (sub in extList) {
+                                        val lan = sub["lan"]?.toString() ?: ""
+                                        val lanName = sub["lanName"]?.toString() ?: ""
+                                        val subUrl = sub["url"]?.toString() ?: ""
+                                        if (subUrl.isNotEmpty() && !subtitlesMapped.any { it["url"] == subUrl }) {
+                                            subtitlesMapped.add(mapOf(
+                                                "lan" to lan,
+                                                "lanName" to lanName,
+                                                "url" to subUrl
+                                            ))
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    Log.w("LocalMovieBoxServer", "Failed to fetch stream captions for streamId $sId: ${e.message}")
+                                }
+                            }
+                            if (subtitlesMapped.isNotEmpty()) {
+                                break
+                            }
+                        }
+
+                        // Helper to fetch and extract captions for a given subjectId + resourceId
                         fun fetchCaptions(targetSubId: String, targetResId: String, extraLan: String? = null) {
                             try {
                                 val subParams = mutableMapOf(
-
                                     "subjectId" to targetSubId,
-
                                     "resourceId" to targetResId
-
                                 )
-
                                 if (!isMovie) {
                                     subParams["se"] = season
-
                                     subParams["ep"] = episode
-
                                 }
-
                                 if (!extraLan.isNullOrEmpty()) {
                                     subParams["lan"] = extraLan
-
                                 }
-
                                 val subResponseRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get-ext-captions", subParams)
-
                                 val subResponseMap = parseJsonToMap(subResponseRaw)
-
                                 val subData = subResponseMap["data"] as? Map<String, Any?> ?: emptyMap()
-
                                 val extList = (subData["extCaptions"] ?: subData["list"] ?: emptyList<Any?>()) as? List<Map<String, Any?>> ?: emptyList()
-
                                 for (sub in extList) {
                                     val lan = sub["lan"]?.toString() ?: ""
-
                                     val lanName = sub["lanName"]?.toString() ?: ""
-
                                     val subUrl = sub["url"]?.toString() ?: ""
-
                                     if (subUrl.isNotEmpty() && !subtitlesMapped.any { it["url"] == subUrl }) {
                                         subtitlesMapped.add(mapOf(
-
                                             "lan" to lan,
-
                                             "lanName" to lanName,
-
                                             "url" to subUrl
-
                                         ))
-
                                     }
-
                                 }
-
                             } catch (e: Exception) {
                                 Log.w("LocalMovieBoxServer", "Failed to fetch external subtitles for ($targetSubId, $targetResId): ${e.message}")
-
                             }
-
                         }
 
-                        // 1. Fetch external subtitles (get-ext-captions)
-
-                        val targetResources = mutableListOf<Pair<String, String>>() // Pair(subjectId, resourceId)
-
-                        // (A) Always fetch from the original/main subject (where the full multi-language subtitle pack is located)
-
-                        var mainDetectors = allDetectors
-
-                        if (mainSubjectId != subjectId) {
-                            try {
-                                val mainDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to mainSubjectId))
-
-                                val mainDetailMap = parseJsonToMap(mainDetailRaw)
-
-                                val mainDetailData = mainDetailMap["data"] as? Map<String, Any?>
-
-                                val dList = mainDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
-
-                                if (dList.isNotEmpty()) {
-                                    mainDetectors = dList
-
-                                }
-
-                            } catch (_: Exception) {}
-
-                        }
-
-                        // Add all detectors of main/original subject
-
-                        for (d in mainDetectors) {
-                            val rId = d["resourceId"]?.toString()
-
-                            if (!rId.isNullOrEmpty()) {
-                                targetResources.add(Pair(mainSubjectId, rId))
-
-                            }
-
-                        }
-
-                        // (B) Also add all detectors of the current subject (if different from main)
-
-                        if (mainSubjectId != subjectId) {
-                            for (d in allDetectors) {
-                                val rId = d["resourceId"]?.toString()
-
-                                if (!rId.isNullOrEmpty()) {
-                                targetResources.add(Pair(subjectId, rId))
-
-                                }
-
-                            }
-
-                        }
-
-                        // (C) Also include the English dub subject if available and different
-
-                        val engDub = allDubs.find { dub ->
-
-                            val lan = (dub["lanName"] ?: dub["lan"] ?: "").toString().lowercase()
-
-                            lan.contains("eng")
-
-                        }
-
-                        val engSubId = engDub?.get("subjectId")?.toString()
-
-                        if (!engSubId.isNullOrEmpty() && engSubId != mainSubjectId && engSubId != subjectId) {
-                            try {
-                                val engDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to engSubId))
-
-                                val engDetailMap = parseJsonToMap(engDetailRaw)
-
-                                val engDetailData = engDetailMap["data"] as? Map<String, Any?>
-
-                                val engDList = engDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
-
-                                for (d in engDList) {
-                                    val rId = d["resourceId"]?.toString()
-
-                                    if (!rId.isNullOrEmpty()) {
-                                        targetResources.add(Pair(engSubId, rId))
-
+                        // 2. Secondary: If still empty, only fall back to detector get-ext-captions for Movies or Episode 1
+                        // (Prevents Episode 1 detectors from contaminating Episode 2, 3, etc. with Episode 1 subtitles)
+                        val isEp1OrMovie = isMovie || resEp == null || resEp == "1"
+                        if (subtitlesMapped.isEmpty() && isEp1OrMovie) {
+                            val targetResources = mutableListOf<Pair<String, String>>() // Pair(subjectId, resourceId)
+                            var mainDetectors = allDetectors
+                            if (mainSubjectId != subjectId) {
+                                try {
+                                    val mainDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to mainSubjectId))
+                                    val mainDetailMap = parseJsonToMap(mainDetailRaw)
+                                    val mainDetailData = mainDetailMap["data"] as? Map<String, Any?>
+                                    val dList = mainDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
+                                    if (dList.isNotEmpty()) {
+                                        mainDetectors = dList
                                     }
-
+                                } catch (_: Exception) {}
+                            }
+                            for (d in mainDetectors) {
+                                val rId = d["resourceId"]?.toString()
+                                if (!rId.isNullOrEmpty()) {
+                                    targetResources.add(Pair(mainSubjectId, rId))
                                 }
+                            }
+                            if (mainSubjectId != subjectId) {
+                                for (d in allDetectors) {
+                                    val rId = d["resourceId"]?.toString()
+                                    if (!rId.isNullOrEmpty()) {
+                                        targetResources.add(Pair(subjectId, rId))
+                                    }
+                                }
+                            }
+                            val engDub = allDubs.find { dub ->
+                                val lan = (dub["lanName"] ?: dub["lan"] ?: "").toString().lowercase()
+                                lan.contains("eng")
+                            }
+                            val engSubId = engDub?.get("subjectId")?.toString()
+                            if (!engSubId.isNullOrEmpty() && engSubId != mainSubjectId && engSubId != subjectId) {
+                                try {
+                                    val engDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to engSubId))
+                                    val engDetailMap = parseJsonToMap(engDetailRaw)
+                                    val engDetailData = engDetailMap["data"] as? Map<String, Any?>
+                                    val engDList = engDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
+                                    for (d in engDList) {
+                                        val rId = d["resourceId"]?.toString()
+                                        if (!rId.isNullOrEmpty()) {
+                                            targetResources.add(Pair(engSubId, rId))
+                                        }
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            if (!finalResourceId.isNullOrEmpty()) {
+                                targetResources.add(Pair(finalSubjectId, finalResourceId))
+                            }
+                            targetResources.add(Pair(finalSubjectId, subResourceId))
+                            targetResources.add(Pair(subjectId, subResourceId))
 
-                            } catch (_: Exception) {}
-
+                            val uniqueTargets = targetResources.distinct()
+                            for (target in uniqueTargets) {
+                                fetchCaptions(target.first, target.second)
+                            }
                         }
 
-                        // (D) Include the currently active resourceId if provided
-
-                        if (!finalResourceId.isNullOrEmpty()) {
-                            targetResources.add(Pair(finalSubjectId, finalResourceId))
-
-                        }
-
-                        targetResources.add(Pair(finalSubjectId, subResourceId))
-
-                        targetResources.add(Pair(subjectId, subResourceId))
-
-                        val uniqueTargets = targetResources.distinct()
-
-                        for (target in uniqueTargets) {
-                            fetchCaptions(target.first, target.second)
-
-                        }
-
-                        // 2. Fetch stream-internal subtitles and merge
-
+                        // 3. Tertiary: Fetch stream-internal subtitles and merge
                         val subtitleList = data["subTitleList"] as? List<Map<String, Any?>> ?: emptyList()
-
                         for (sub in subtitleList) {
                             val lan = sub["lan"]?.toString() ?: ""
-
                             val lanName = sub["lanName"]?.toString() ?: ""
-
                             val subUrl = sub["url"]?.toString() ?: ""
-
                             if (subUrl.isNotEmpty() && !subtitlesMapped.any { it["url"] == subUrl }) {
                                 subtitlesMapped.add(mapOf(
-
                                     "lan" to lan,
-
                                     "lanName" to lanName,
-
                                     "url" to subUrl
-
                                 ))
-
                             }
-
                         }
 
-                        // 3. Tier 2: OpenSubtitles v1 Fallback (Reverse-engineered from MovieBox com.transsion.subtitle.helper.d)
+                        // 4. Quaternary: OpenSubtitles v1 Fallback (Reverse-engineered from MovieBox com.transsion.subtitle.helper.d)
                         if (subtitlesMapped.isEmpty() && movieTitle.isNotBlank()) {
                             try {
                                 val openSub = com.example.util.OpenSubtitlesHelper.fetchSubtitle(
