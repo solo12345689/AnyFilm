@@ -620,14 +620,25 @@ fun SettingsScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = when (viewModel.customCountryIso) {
+                                            text = when (viewModel.customCountryIso.lowercase()) {
                                                 "us" -> "United States"
+                                                "au" -> "Australia"
+                                                "de" -> "Germany"
+                                                "nl" -> "Netherlands"
                                                 "fr" -> "France"
-                                                "be" -> "Belgium"
                                                 "it" -> "Italy"
+                                                "mx" -> "Mexico"
+                                                "id" -> "Indonesia"
+                                                "ph" -> "Philippines"
+                                                "my" -> "Malaysia"
                                                 "br" -> "Brazil"
                                                 "ru" -> "Russia"
-                                                "id" -> "Indonesia"
+                                                "ke" -> "Kenya"
+                                                "ng" -> "Nigeria"
+                                                "ci" -> "Cote D'Ivoire"
+                                                "dz" -> "Algeria"
+                                                "pk" -> "Pakistan"
+                                                "bd" -> "Bangladesh"
                                                 else -> "India"
                                             },
                                             fontSize = 12.sp,
@@ -949,8 +960,8 @@ fun SettingsScreen(
                                     )
                                     val appVersion = remember {
                                         try {
-                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.6"
-                                        } catch (e: Exception) { "4.6" }
+                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.7"
+                                        } catch (e: Exception) { "4.7" }
                                     }
                                     Text(
                                         text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
@@ -1076,16 +1087,27 @@ fun SettingsScreen(
                         onDismissRequest = { showLocationDialog = false },
                         title = { Text("Select Region", color = TextPrimary, fontWeight = FontWeight.Bold) },
                         text = {
-                            Column {
+                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                                 val regions = listOf(
                                     Triple("40401", "in", "India"),
                                     Triple("90101", "us", "United States"),
+                                    Triple("50501", "au", "Australia"),
+                                    Triple("26201", "de", "Germany"),
+                                    Triple("20408", "nl", "Netherlands"),
                                     Triple("20801", "fr", "France"),
-                                    Triple("20601", "be", "Belgium"),
                                     Triple("22201", "it", "Italy"),
+                                    Triple("334020", "mx", "Mexico"),
+                                    Triple("51010", "id", "Indonesia"),
+                                    Triple("51502", "ph", "Philippines"),
+                                    Triple("50212", "my", "Malaysia"),
                                     Triple("72402", "br", "Brazil"),
                                     Triple("25001", "ru", "Russia"),
-                                    Triple("51010", "id", "Indonesia")
+                                    Triple("63902", "ke", "Kenya"),
+                                    Triple("62120", "ng", "Nigeria"),
+                                    Triple("61203", "ci", "Cote D'Ivoire"),
+                                    Triple("60301", "dz", "Algeria"),
+                                    Triple("41001", "pk", "Pakistan"),
+                                    Triple("47001", "bd", "Bangladesh")
                                 )
                                 regions.forEach { reg ->
                                     val isSelected = viewModel.customMcc == reg.first && viewModel.customCountryIso == reg.second

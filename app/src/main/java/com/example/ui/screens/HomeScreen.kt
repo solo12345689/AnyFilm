@@ -462,6 +462,20 @@ fun HomeScreen(viewModel: MovieViewModel) {
                             }
                         }
                     }
+                } else if (viewModel.isCategoryLoading) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = CinematicRed,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
+                    }
                 } else {
                     item {
                         Box(
@@ -495,7 +509,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                             )
                             Spacer(modifier = Modifier.height(16.dp))
                             Button(
-                                onClick = { viewModel.loadDashboardContent() },
+                                onClick = { viewModel.refreshAllTabs(forceNetwork = true) },
                                 colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
                                 shape = RoundedCornerShape(8.dp)
                             ) {

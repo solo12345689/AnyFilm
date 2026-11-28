@@ -234,9 +234,9 @@ class MovieBoxSignatureInterceptor(private val prefs: PreferencesManager) : Inte
                 
                 val endpoint = when (categoryId) {
                     2 -> "movies"
+                    5 -> "series"
                     8 -> "anime"
                     18 -> "asian"
-                    5 -> "western"
                     else -> "category/$categoryId"
                 }
                 
@@ -376,7 +376,56 @@ class MovieBoxSignatureInterceptor(private val prefs: PreferencesManager) : Inte
         // Serialized device metadata (parities)
         val spCode = if (prefs.spCode.isNotEmpty()) prefs.spCode else "40401"
         val region = if (prefs.localIso.isNotEmpty()) prefs.localIso.uppercase() else "IN"
-        val timezone = if (region == "US") "America/New_York" else "Asia/Kolkata"
+        val timezone = when (region) {
+            "AU" -> "Australia/Sydney"
+            "DE" -> "Europe/Berlin"
+            "NL" -> "Europe/Amsterdam"
+            "FR" -> "Europe/Paris"
+            "IT" -> "Europe/Rome"
+            "MX" -> "America/Mexico_City"
+            "ID" -> "Asia/Jakarta"
+            "PH" -> "Asia/Manila"
+            "MY" -> "Asia/Kuala_Lumpur"
+            "BR" -> "America/Sao_Paulo"
+            "RU" -> "Europe/Moscow"
+            "KE" -> "Africa/Nairobi"
+            "NG" -> "Africa/Lagos"
+            "CI" -> "Africa/Abidjan"
+            "DZ" -> "Africa/Algiers"
+            "PK" -> "Asia/Karachi"
+            "BD" -> "Asia/Dhaka"
+            "US" -> "Australia/Sydney"
+            else -> "Asia/Kolkata"
+        }
+        val r1 = (1..254).random()
+        val r2 = (1..254).random()
+        val regionalIp = when (region) {
+            "IN" -> "49.36.$r1.$r2"
+            "AU", "US" -> "101.160.$r1.$r2"
+            "DE" -> "85.214.$r1.$r2"
+            "NL" -> "145.14.$r1.$r2"
+            "FR" -> "51.15.$r1.$r2"
+            "IT" -> "151.15.$r1.$r2"
+            "MX" -> "189.130.$r1.$r2"
+            "ID" -> "103.10.$r1.$r2"
+            "PH" -> "112.198.$r1.$r2"
+            "MY" -> "175.136.$r1.$r2"
+            "BR" -> "177.136.$r1.$r2"
+            "RU" -> "95.173.$r1.$r2"
+            "KE" -> "197.237.$r1.$r2"
+            "NG" -> "102.89.$r1.$r2"
+            "CI" -> "160.154.$r1.$r2"
+            "DZ" -> "197.112.$r1.$r2"
+            "PK" -> "111.119.$r1.$r2"
+            "BD" -> "103.242.$r1.$r2"
+            else -> "49.36.$r1.$r2"
+        }
+        if (regionalIp.isNotEmpty()) {
+            builder.header("X-Forwarded-For", regionalIp)
+            builder.header("X-Real-IP", regionalIp)
+            builder.header("CF-Connecting-IP", regionalIp)
+        }
+
         val clientInfoJson = """
             {
               "package_name": "com.community.oneroom",

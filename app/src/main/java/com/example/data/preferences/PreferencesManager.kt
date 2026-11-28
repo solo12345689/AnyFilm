@@ -19,6 +19,7 @@ class PreferencesManager(context: Context) {
         const val KEY_IS_DEVELOPER = "is_developer"
         const val KEY_MOCK_HOST = "mock_host_key"
         const val KEY_SESSION_ID_COOKIE = "session_id_cookie"
+        const val KEY_USER_MANUALLY_SET_LOCATION = "user_manually_set_location"
         const val KEY_ANIFAM_AUTH_TOKEN = "anifam_auth_token"
         const val KEY_ANIFAM_USER_INFO = "anifam_user_info"
         const val KEY_CASTLE_AUTH_TOKEN = "castle_auth_token"
@@ -92,6 +93,10 @@ class PreferencesManager(context: Context) {
     var isDeveloper: Boolean
         get() = prefs.getBoolean(KEY_IS_DEVELOPER, true)
         set(value) = prefs.edit().putBoolean(KEY_IS_DEVELOPER, value).apply()
+
+    var hasUserManuallySetLocation: Boolean
+        get() = prefs.getBoolean(KEY_USER_MANUALLY_SET_LOCATION, false)
+        set(value) = prefs.edit().putBoolean(KEY_USER_MANUALLY_SET_LOCATION, value).apply()
 
     var mockHost: String
         get() {

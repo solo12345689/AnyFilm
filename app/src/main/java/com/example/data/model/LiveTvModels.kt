@@ -10,17 +10,19 @@ data class CountryItem(
     @Json(name = "flag") val flag: String? = null
 )
 
+@JsonClass(generateAdapter = true)
 data class UnifiedChannel(
-    val id: String,
-    val name: String,
-    val logo: String? = null,
-    val category: String = "General",
-    val streamUrl: String = "",
-    val isJioTv: Boolean = false,
-    val directKeyId: String? = null,
-    val directKey: String? = null,
-    val directCookie: String? = null,
-    val isDirectWorker: Boolean = false
+    @Json(name = "id") val id: String,
+    @Json(name = "name") val name: String,
+    @Json(name = "logo") val logo: String? = null,
+    @Json(name = "category") val category: String = "General",
+    @Json(name = "streamUrl") val streamUrl: String = "",
+    @Json(name = "isJioTv") val isJioTv: Boolean = false,
+    @Json(name = "directKeyId") val directKeyId: String? = null,
+    @Json(name = "directKey") val directKey: String? = null,
+    @Json(name = "directCookie") val directCookie: String? = null,
+    @Json(name = "isDirectWorker") val isDirectWorker: Boolean = false,
+    @Json(name = "headers") val headers: Map<String, String>? = null
 )
 
 @JsonClass(generateAdapter = true)

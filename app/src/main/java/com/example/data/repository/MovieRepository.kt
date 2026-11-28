@@ -149,10 +149,22 @@ class MovieRepository(
             return "moviebox_$iso"
         }
 
-    fun clearFeedCache() {
+    fun clearFeedCache(clearDisk: Boolean = true) {
         memoryCategoryCache.clear()
         memorySectionsCache.clear()
         memoryTrendingCache.clear()
+        if (clearDisk) {
+            try {
+                val dir = prefs?.context?.cacheDir
+                dir?.listFiles()?.forEach { file ->
+                    if (file.name.startsWith("feed_sec_") || 
+                        file.name.startsWith("feed_mov_") || 
+                        file.name.startsWith("feed_trending")) {
+                        file.delete()
+                    }
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     fun getCachedCategorySections(categoryId: Int): List<CategorySection> {

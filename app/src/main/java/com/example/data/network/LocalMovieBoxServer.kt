@@ -44,8 +44,8 @@ import javax.crypto.spec.SecretKeySpec
 
 class LocalMovieBoxServer(private val context: Context, private val port: Int = 3000) {
     companion object {
-        @Volatile
-        private var guestToken: String? = null
+        private val regionalGuestTokens = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val tokenLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
         @Volatile
         private var instance: LocalMovieBoxServer? = null
@@ -109,18 +109,15 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                 }
 
-                val visitorToken = prefs.getString("visitor_token", null)
+                val region = prefs.getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN"
+                val visitorToken = prefs.getString("visitor_token_$region", null) ?: prefs.getString("visitor_token", null)
 
                 if (isTokenExpired(visitorToken)) {
-                    guestToken = null
-
-                    prefs.edit().remove("visitor_token").apply()
-
-                    bootstrapGuestToken()
-
-                } else {
-                    guestToken = visitorToken
-
+                    regionalGuestTokens.remove(region)
+                    prefs.edit().remove("visitor_token_$region").remove("visitor_token").apply()
+                    bootstrapGuestToken(region)
+                } else if (!visitorToken.isNullOrEmpty()) {
+                    regionalGuestTokens[region] = visitorToken
                 }
 
             } catch (e: Exception) {
@@ -627,20 +624,28 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
      }
 
+    fun clearCache() {
+        responseCache.clear()
+        diskCachePrefs.edit().clear().apply()
+        regionalGuestTokens.clear()
+        val prefs = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        editor.remove("visitor_token")
+        prefs.all.keys.filter { it.startsWith("visitor_token") || it.startsWith("device_id") }.forEach {
+            editor.remove(it)
+        }
+        editor.apply()
+        Log.i("LocalMovieBoxServer", "All caches and regional visitor tokens cleared.")
+    }
+
     private fun routeRequest(method: String, path: String, query: String, body: String): Pair<Int, String> {
         return try {
             val qParams = parseQueryParams(query)
 
             when {
                 path == "/clear-cache" -> {
-                    responseCache.clear()
-
-                    diskCachePrefs.edit().clear().apply()
-
-                    // Keep guestToken and auth_token untouched
-
+                    clearCache()
                     Pair(200, "{\"code\": 0, \"message\": \"Cache cleared\"}")
-
                 }
 
                 path == "/docs" || path == "/docs/" -> {
@@ -2539,9 +2544,6 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                                     Log.w("LocalMovieBoxServer", "Failed to fetch stream captions for streamId $sId: ${e.message}")
                                 }
                             }
-                            if (subtitlesMapped.isNotEmpty()) {
-                                break
-                            }
                         }
 
                         // Helper to fetch and extract captions for a given subjectId + resourceId
@@ -2579,66 +2581,62 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                             }
                         }
 
-                        // 2. Secondary: If still empty, only fall back to detector get-ext-captions for Movies or Episode 1
-                        // (Prevents Episode 1 detectors from contaminating Episode 2, 3, etc. with Episode 1 subtitles)
-                        val isEp1OrMovie = isMovie || resEp == null || resEp == "1"
-                        if (subtitlesMapped.isEmpty() && isEp1OrMovie) {
-                            val targetResources = mutableListOf<Pair<String, String>>() // Pair(subjectId, resourceId)
-                            var mainDetectors = allDetectors
-                            if (mainSubjectId != subjectId) {
-                                try {
-                                    val mainDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to mainSubjectId))
-                                    val mainDetailMap = parseJsonToMap(mainDetailRaw)
-                                    val mainDetailData = mainDetailMap["data"] as? Map<String, Any?>
-                                    val dList = mainDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
-                                    if (dList.isNotEmpty()) {
-                                        mainDetectors = dList
-                                    }
-                                } catch (_: Exception) {}
+                        // 2. Secondary: Fetch multi-language external subtitles from detectors (get-ext-captions)
+                        val targetResources = mutableListOf<Pair<String, String>>() // Pair(subjectId, resourceId)
+                        var mainDetectors = allDetectors
+                        if (mainSubjectId != subjectId) {
+                            try {
+                                val mainDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to mainSubjectId))
+                                val mainDetailMap = parseJsonToMap(mainDetailRaw)
+                                val mainDetailData = mainDetailMap["data"] as? Map<String, Any?>
+                                val dList = mainDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
+                                if (dList.isNotEmpty()) {
+                                    mainDetectors = dList
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        for (d in mainDetectors) {
+                            val rId = d["resourceId"]?.toString()
+                            if (!rId.isNullOrEmpty()) {
+                                targetResources.add(Pair(mainSubjectId, rId))
                             }
-                            for (d in mainDetectors) {
+                        }
+                        if (mainSubjectId != subjectId) {
+                            for (d in allDetectors) {
                                 val rId = d["resourceId"]?.toString()
                                 if (!rId.isNullOrEmpty()) {
-                                    targetResources.add(Pair(mainSubjectId, rId))
+                                    targetResources.add(Pair(subjectId, rId))
                                 }
                             }
-                            if (mainSubjectId != subjectId) {
-                                for (d in allDetectors) {
-                                    val rId = d["resourceId"]?.toString()
-                                    if (!rId.isNullOrEmpty()) {
-                                        targetResources.add(Pair(subjectId, rId))
-                                    }
-                                }
-                            }
-                            val engDub = allDubs.find { dub ->
-                                val lan = (dub["lanName"] ?: dub["lan"] ?: "").toString().lowercase()
-                                lan.contains("eng")
-                            }
-                            val engSubId = engDub?.get("subjectId")?.toString()
-                            if (!engSubId.isNullOrEmpty() && engSubId != mainSubjectId && engSubId != subjectId) {
+                        }
+                        // Scan ALL audio language dubs and all detectors so switching audio language never loses any subtitle
+                        for (dub in allDubs) {
+                            val dubSubId = dub["subjectId"]?.toString()
+                            if (!dubSubId.isNullOrEmpty()) {
+                                targetResources.add(Pair(dubSubId, subResourceId))
                                 try {
-                                    val engDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to engSubId))
-                                    val engDetailMap = parseJsonToMap(engDetailRaw)
-                                    val engDetailData = engDetailMap["data"] as? Map<String, Any?>
-                                    val engDList = engDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
-                                    for (d in engDList) {
+                                    val dubDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to dubSubId))
+                                    val dubDetailMap = parseJsonToMap(dubDetailRaw)
+                                    val dubDetailData = dubDetailMap["data"] as? Map<String, Any?>
+                                    val dubDList = dubDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
+                                    for (d in dubDList) {
                                         val rId = d["resourceId"]?.toString()
                                         if (!rId.isNullOrEmpty()) {
-                                            targetResources.add(Pair(engSubId, rId))
+                                            targetResources.add(Pair(dubSubId, rId))
                                         }
                                     }
                                 } catch (_: Exception) {}
                             }
-                            if (!finalResourceId.isNullOrEmpty()) {
-                                targetResources.add(Pair(finalSubjectId, finalResourceId))
-                            }
-                            targetResources.add(Pair(finalSubjectId, subResourceId))
-                            targetResources.add(Pair(subjectId, subResourceId))
+                        }
+                        if (!finalResourceId.isNullOrEmpty()) {
+                            targetResources.add(Pair(finalSubjectId, finalResourceId))
+                        }
+                        targetResources.add(Pair(finalSubjectId, subResourceId))
+                        targetResources.add(Pair(subjectId, subResourceId))
 
-                            val uniqueTargets = targetResources.distinct()
-                            for (target in uniqueTargets) {
-                                fetchCaptions(target.first, target.second)
-                            }
+                        val uniqueTargets = targetResources.distinct()
+                        for (target in uniqueTargets) {
+                            fetchCaptions(target.first, target.second)
                         }
 
                         // 3. Tertiary: Fetch stream-internal subtitles and merge
@@ -2866,7 +2864,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                     } else {
                         categoryId = when {
-                            path == "/movies" -> 1
+                            path == "/movies" -> 2
 
                             path == "/series" -> 5
 
@@ -2903,111 +2901,199 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                     if (categoryId != null) {
                         try {
+                            val tabRegion = when (categoryId) {
+                                14 -> "PH"
+                                15 -> "PK"
+                                20 -> "IN"
+                                21, 26, 34 -> "DZ"
+                                22 -> "BD"
+                                28 -> "NG"
+                                29 -> "ID"
+                                else -> ""
+                            }
                             var rawResponse = makeOfficialRequest(
-
                                 "GET",
-
                                 "/wefeed-mobile-bff/tab-operating",
-
-                                mapOf("tabId" to categoryId.toString(), "page" to page, "pageSize" to "50")
-
+                                mapOf("tabId" to categoryId.toString(), "page" to page, "pageSize" to "50"),
+                                targetRegion = tabRegion
                             )
 
                             var responseMap = parseJsonToMap(rawResponse)
-
                             var dataMap = responseMap["data"] as? Map<String, Any?>
-
                             var list = (dataMap?.get("list") ?: dataMap?.get("items") ?: dataMap?.get("subjects")) as? List<Map<String, Any?>> 
-
                                 ?: responseMap["data"] as? List<Map<String, Any?>> 
-
                                 ?: emptyList()
 
                             var formatted = formatTabSections(list)
 
-                            // If the requested tabId (e.g., Anime=8) returns empty from the official API, 
+                            // If specific category is empty, try fallback regions (e.g., US, DZ) for regional catalog availability
+                            if (formatted.isEmpty() && (categoryId == 8 || categoryId == 18)) {
+                                val altRegions = listOf("US", "DZ", "PH")
+                                for (altReg in altRegions) {
+                                    try {
+                                        val altRaw = makeOfficialRequest(
+                                            "GET",
+                                            "/wefeed-mobile-bff/tab-operating",
+                                            mapOf("tabId" to categoryId.toString(), "page" to page, "pageSize" to "50"),
+                                            targetRegion = altReg
+                                        )
+                                        val altMap = parseJsonToMap(altRaw)
+                                        val altData = altMap["data"] as? Map<String, Any?>
+                                        val altList = (altData?.get("list") ?: altData?.get("items") ?: altData?.get("subjects")) as? List<Map<String, Any?>>
+                                            ?: altMap["data"] as? List<Map<String, Any?>>
+                                            ?: emptyList()
+                                        val altFormatted = formatTabSections(altList)
+                                        if (altFormatted.isNotEmpty()) {
+                                            formatted = altFormatted
+                                            break
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+                            }
 
-                            // fallback to tabId=1 (Home/Movies) so we at least show content!
+                            // If Anime (8) or Asian (18) is still empty, fetch from ranking list or search
+                            if (formatted.isEmpty() && categoryId == 8) {
+                                Log.w("LocalMovieBoxServer", "Empty Anime feed, attempting ranking-list & keyword fallback")
+                                try {
+                                    // Try ranking list for Anime
+                                    val rankRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/tab/ranking-list", mapOf("tabId" to "8", "page" to page, "perPage" to "50"))
+                                    val rankMap = parseJsonToMap(rankRaw)
+                                    val rData = rankMap["data"] as? Map<String, Any?>
+                                    val rList = (rData?.get("subjects") ?: rData?.get("list") ?: rData?.get("items")) as? List<Map<String, Any?>> ?: emptyList()
+                                    val mappedRank = rList.mapNotNull { mapItem(it) }
+                                    if (mappedRank.isNotEmpty()) {
+                                        formatted = listOf(mapOf(
+                                            "title" to "Anime",
+                                            "type" to "SUBJECTS_SERIES",
+                                            "items" to mappedRank
+                                        ))
+                                    }
+                                } catch (_: Exception) {}
 
-                            if (formatted.isEmpty()) {
+                                if (formatted.isEmpty()) {
+                                    try {
+                                        val pNum: Int = page.toIntOrNull() ?: 1
+                                        val searchPayload: Map<String, Any> = mapOf("keyword" to "Anime", "page" to pNum, "pageSize" to 30)
+                                        val sRaw = makeOfficialRequest("POST", "/wefeed-mobile-bff/subject-api/search", emptyMap(), toJsonString(searchPayload))
+                                        val sMap = parseJsonToMap(sRaw)
+                                        val sdMap = sMap["data"] as? Map<String, Any?>
+                                        val sList = (sdMap?.get("items") ?: sdMap?.get("list") ?: sdMap?.get("subjects")) as? List<Map<String, Any?>> ?: emptyList()
+                                        val mappedSearch = sList.mapNotNull { mapItem(it) }
+                                        if (mappedSearch.isNotEmpty()) {
+                                            formatted = listOf(mapOf(
+                                                "title" to "Popular Anime",
+                                                "type" to "SUBJECTS_SERIES",
+                                                "items" to mappedSearch
+                                            ))
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+                            }
+
+                            if (formatted.isEmpty() && categoryId == 18) {
+                                Log.w("LocalMovieBoxServer", "Empty Asian feed, attempting ranking-list & keyword fallback")
+                                try {
+                                    val rankRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/tab/ranking-list", mapOf("tabId" to "18", "page" to page, "perPage" to "50"))
+                                    val rankMap = parseJsonToMap(rankRaw)
+                                    val rData = rankMap["data"] as? Map<String, Any?>
+                                    val rList = (rData?.get("subjects") ?: rData?.get("list") ?: rData?.get("items")) as? List<Map<String, Any?>> ?: emptyList()
+                                    val mappedRank = rList.mapNotNull { mapItem(it) }
+                                    if (mappedRank.isNotEmpty()) {
+                                        formatted = listOf(mapOf(
+                                            "title" to "Asian Dramas & Movies",
+                                            "type" to "SUBJECTS_SERIES",
+                                            "items" to mappedRank
+                                        ))
+                                    }
+                                } catch (_: Exception) {}
+
+                                if (formatted.isEmpty()) {
+                                    try {
+                                        val pNum: Int = page.toIntOrNull() ?: 1
+                                        val searchPayload: Map<String, Any> = mapOf("keyword" to "Korean Drama", "page" to pNum, "pageSize" to 30)
+                                        val sRaw = makeOfficialRequest("POST", "/wefeed-mobile-bff/subject-api/search", emptyMap(), toJsonString(searchPayload))
+                                        val sMap = parseJsonToMap(sRaw)
+                                        val sdMap = sMap["data"] as? Map<String, Any?>
+                                        val sList = (sdMap?.get("items") ?: sdMap?.get("list") ?: sdMap?.get("subjects")) as? List<Map<String, Any?>> ?: emptyList()
+                                        val mappedSearch = sList.mapNotNull { mapItem(it) }
+                                        if (mappedSearch.isNotEmpty()) {
+                                            formatted = listOf(mapOf(
+                                                "title" to "Asian Dramas",
+                                                "type" to "SUBJECTS_SERIES",
+                                                "items" to mappedSearch
+                                            ))
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+                            }
+
+                            // If Home/Trending returns empty, fallback to tabId=1
+                            if (formatted.isEmpty() && (categoryId == 0 || categoryId == 1 || categoryId == 2)) {
                                 Log.w("LocalMovieBoxServer", "Empty list for tabId $categoryId, falling back to tabId=1")
-
                                 rawResponse = makeOfficialRequest(
-
                                     "GET",
-
                                     "/wefeed-mobile-bff/tab-operating",
-
                                     mapOf("tabId" to "1", "page" to page, "pageSize" to "50")
-
                                 )
-
                                 responseMap = parseJsonToMap(rawResponse)
-
                                 dataMap = responseMap["data"] as? Map<String, Any?>
-
                                 list = (dataMap?.get("list") ?: dataMap?.get("items") ?: dataMap?.get("subjects")) as? List<Map<String, Any?>> 
-
                                     ?: responseMap["data"] as? List<Map<String, Any?>> 
-
                                     ?: emptyList()
-
                                 formatted = formatTabSections(list)
+                            }
 
+                            // Ultimate safety net: if still empty, fall back to top-rec (Discovery) or trending
+                            if (formatted.isEmpty()) {
+                                Log.w("LocalMovieBoxServer", "Feed still empty for categoryId $categoryId, using trending fallback")
+                                try {
+                                    val topRecRaw = makeOfficialRequest("POST", "/wefeed-mobile-bff/subject-api/top-rec", emptyMap(), "{}")
+                                    val topMap = parseJsonToMap(topRecRaw)
+                                    val tdMap = topMap["data"] as? Map<String, Any?>
+                                    val tList = (tdMap?.get("list") ?: tdMap?.get("items") ?: tdMap?.get("subjects")) as? List<Map<String, Any?>>
+                                        ?: topMap["data"] as? List<Map<String, Any?>>
+                                        ?: emptyList()
+                                    val mappedTop = tList.mapNotNull { mapItem(it) }
+                                    if (mappedTop.isNotEmpty()) {
+                                        formatted = listOf(mapOf(
+                                            "title" to "Recommended",
+                                            "type" to "SUBJECTS_SERIES",
+                                            "items" to mappedTop
+                                        ))
+                                    }
+                                } catch (_: Exception) {}
                             }
 
                             if (formatted.isEmpty()) {
                                 throw Exception("Empty list from official API")
-
                             }
 
                             val allMovies = mutableListOf<Map<String, Any?>>()
-
                             formatted.forEach { sec ->
-
                                 (sec["items"] as? List<Map<String, Any?>>)?.let { allMovies.addAll(it) }
-
                             }
 
                             val responseBody = mapOf(
-
                                 "code" to 0,
-
                                 "data" to mapOf(
-
                                     "sections" to formatted,
-
                                     "list" to allMovies,
-
                                     "items" to allMovies
-
                                 )
-
                             )
 
                             Pair(200, toJsonString(responseBody))
-
                         } catch (e: Exception) {
                             Log.w("LocalMovieBoxServer", "Category fallback triggered: ${e.message}")
-
                             val responseBody = mapOf(
-
                                 "code" to 0,
-
                                 "data" to mapOf(
-
                                     "sections" to emptyList<Map<String, Any?>>(),
-
                                     "list" to emptyList<Map<String, Any?>>(),
-
                                     "items" to emptyList<Map<String, Any?>>()
-
                                 )
-
                             )
-
                             Pair(200, toJsonString(responseBody))
-
                         }
 
                     } else {
@@ -3092,7 +3178,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
                 titleStr.contains("Actor", ignoreCase = true) ||
 
-                titleStr.contains("Short", ignoreCase = true) ||
+                (rowType != "SPORT_POST_LIST" && titleStr.contains("Short", ignoreCase = true)) ||
 
                 titleStr.contains("Watch on TV", ignoreCase = true) ||
 
@@ -3117,6 +3203,10 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
             val realMovies = mutableListOf<Map<String, Any?>>()
 
             val inner = when {
+                row["postData"].let { it is List<*> && it.isNotEmpty() } -> {
+                    row["postData"] as List<Map<String, Any?>>
+                }
+
                 (row["customData"] as? Map<*, *>)?.get("items").let { it is List<*> && it.isNotEmpty() } -> {
                     val customData = row["customData"] as Map<String, Any?>
 
@@ -3431,27 +3521,40 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         queryParams: Map<String, String> = emptyMap(),
 
-        bodyString: String = ""
+        bodyString: String = "",
+
+        targetRegion: String = ""
 
     ): String {
         val prefs = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
 
         val spCode = prefs.getString("sp_code", "")?.takeIf { it.isNotEmpty() } ?: "404"
 
-        val region = prefs.getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN"
+        val region = if (targetRegion.isNotEmpty()) targetRegion.uppercase() else (prefs.getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN")
 
         val timezone = when (region) {
-            "US" -> "America/New_York"
+            "AU" -> "Australia/Sydney"
+            "DE" -> "Europe/Berlin"
+            "NL" -> "Europe/Amsterdam"
+            "FR" -> "Europe/Paris"
+            "IT" -> "Europe/Rome"
+            "MX" -> "America/Mexico_City"
+            "ID" -> "Asia/Jakarta"
+            "PH" -> "Asia/Manila"
+            "MY" -> "Asia/Kuala_Lumpur"
             "BR" -> "America/Sao_Paulo"
             "RU" -> "Europe/Moscow"
-            "FR" -> "Europe/Paris"
-            "BE" -> "Europe/Brussels"
-            "IT" -> "Europe/Rome"
-            "ID" -> "Asia/Jakarta"
+            "KE" -> "Africa/Nairobi"
+            "NG" -> "Africa/Lagos"
+            "CI" -> "Africa/Abidjan"
+            "DZ" -> "Africa/Algiers"
+            "PK" -> "Asia/Karachi"
+            "BD" -> "Asia/Dhaka"
+            "US" -> "Australia/Sydney"
             else -> "Asia/Kolkata"
         }
 
-        val isCacheable = (method == "GET" && !endpoint.contains("profile") && !endpoint.contains("see-list-v2") && !endpoint.contains("tab-operating")) || endpoint.contains("/subject-api/get") || endpoint.contains("/subject-api/trending") || endpoint.contains("/subject-api/top-rec") || endpoint.contains("/subject-api/search") || endpoint.contains("/subject-api/search-rank") || endpoint.contains("/subject-api/season-info") || endpoint.contains("/subject-api/play-info") || endpoint.contains("/subject-api/get-ext-captions")
+        val isCacheable = (method == "GET" && !endpoint.contains("profile") && !endpoint.contains("see-list-v2")) || endpoint.contains("/subject-api/get") || endpoint.contains("/subject-api/trending") || endpoint.contains("/subject-api/top-rec") || endpoint.contains("/subject-api/search") || endpoint.contains("/subject-api/search-rank") || endpoint.contains("/subject-api/season-info") || endpoint.contains("/subject-api/play-info") || endpoint.contains("/subject-api/get-ext-captions")
 
         val cacheKey = "$method|$endpoint|${queryParams.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" }}|$bodyString|$region|$spCode"
 
@@ -3582,9 +3685,16 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
         val lang = when (region) {
             "BR" -> "pt"
             "RU" -> "ru"
-            "FR", "BE" -> "fr"
+            "FR", "CI" -> "fr"
             "IT" -> "it"
+            "MX" -> "es"
             "ID" -> "id"
+            "DE" -> "de"
+            "NL" -> "nl"
+            "MY" -> "ms"
+            "DZ" -> "ar"
+            "PK" -> "ur"
+            "BD" -> "bn"
             else -> "en"
         }
 
@@ -3602,7 +3712,7 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
             "install_ch" to "ps",
 
-            "device_id" to getDeviceId(),
+            "device_id" to getDeviceId(region),
 
             "install_store" to "ps",
 
@@ -3628,23 +3738,24 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
         val acceptLanguage = when (region) {
             "IN" -> "en-IN,hi-IN;q=0.9,en;q=0.8"
-
-            "US" -> "en-US,en;q=0.9"
-
-            "BR" -> "pt-BR,pt;q=0.9,en;q=0.8"
-
-            "RU" -> "ru-RU,ru;q=0.9,en;q=0.8"
-
+            "AU" -> "en-AU,en;q=0.9"
+            "DE" -> "de-DE,de;q=0.9,en;q=0.8"
+            "NL" -> "nl-NL,nl;q=0.9,en;q=0.8"
             "FR" -> "fr-FR,fr;q=0.9,en;q=0.8"
-
-            "BE" -> "fr-BE,nl-BE,en;q=0.8"
-
             "IT" -> "it-IT,it;q=0.9,en;q=0.8"
-
+            "MX" -> "es-MX,es;q=0.9,en;q=0.8"
             "ID" -> "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7"
-
+            "PH" -> "en-PH,fil-PH;q=0.9,en;q=0.8"
+            "MY" -> "ms-MY,ms;q=0.9,en;q=0.8"
+            "BR" -> "pt-BR,pt;q=0.9,en;q=0.8"
+            "RU" -> "ru-RU,ru;q=0.9,en;q=0.8"
+            "KE" -> "en-KE,sw-KE;q=0.9,en;q=0.8"
+            "NG" -> "en-NG,en;q=0.9"
+            "CI" -> "fr-CI,fr;q=0.9,en;q=0.8"
+            "DZ" -> "ar-DZ,fr-DZ;q=0.9,en;q=0.8"
+            "PK" -> "ur-PK,en-PK;q=0.9,en;q=0.8"
+            "BD" -> "bn-BD,en-BD;q=0.9,en;q=0.8"
             else -> "en-US,en;q=0.9"
-
         }
 
         val reqBuilder = Request.Builder()
@@ -3681,19 +3792,27 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
             .header("X-Client-Info", clientInfoJson)
 
+        val regionalIp = getRegionalIp(region)
+        if (regionalIp.isNotEmpty()) {
+            reqBuilder.header("X-Forwarded-For", regionalIp)
+            reqBuilder.header("X-Real-IP", regionalIp)
+            reqBuilder.header("CF-Connecting-IP", regionalIp)
+        }
+
         val userToken = prefs.getString("user_auth_token", null)
 
         val isUserLoggedIn = !userToken.isNullOrEmpty() && !isTokenExpired(userToken)
 
-        var activeToken = if (isUserLoggedIn) userToken else (guestToken ?: prefs.getString("visitor_token", null))
+        var activeToken = if (isUserLoggedIn) userToken else (regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null))
 
         if (activeToken.isNullOrEmpty() || isTokenExpired(activeToken)) {
             if (endpoint != "/wefeed-mobile-bff/user-api/visitor-login") {
-                guestToken = null
+                regionalGuestTokens.remove(region)
+                prefs.edit().remove("visitor_token_$region").apply()
 
-                bootstrapGuestToken()
+                bootstrapGuestToken(region)
 
-                activeToken = guestToken ?: prefs.getString("visitor_token", null)
+                activeToken = regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null)
 
             } else {
                 activeToken = null
@@ -3735,9 +3854,9 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
                         prefs.edit().putString("user_auth_token", t).putString("auth_token", t).apply()
 
                     } else {
-                        guestToken = t
+                        regionalGuestTokens[region] = t
 
-                        prefs.edit().putString("visitor_token", t).putString("auth_token", t).apply()
+                        prefs.edit().putString("visitor_token_$region", t).putString("visitor_token", t).putString("auth_token", t).apply()
 
                     }
 
@@ -3750,20 +3869,20 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
         // Auto-recover from 401 JWT Token Expired by generating a fresh guest token and retrying immediately
 
         if (response.code == 401 || resBody.contains("JWT token has expired") || resBody.contains("\"code\":401") || resBody.contains("\"code\": 401")) {
-            Log.w("LocalMovieBoxServer", "401 Expired Token encountered: bootstrapping a fresh guest token...")
+            Log.w("LocalMovieBoxServer", "401 Expired Token encountered for $region: bootstrapping a fresh guest token...")
 
             if (isUserLoggedIn) {
                 prefs.edit().remove("user_auth_token").remove("user_info_json").apply()
 
             }
 
-            guestToken = null
+            regionalGuestTokens.remove(region)
 
-            prefs.edit().remove("visitor_token").remove("auth_token").apply()
+            prefs.edit().remove("visitor_token_$region").remove("visitor_token").remove("auth_token").apply()
 
-            bootstrapGuestToken()
+            bootstrapGuestToken(region)
 
-            val freshToken = guestToken ?: prefs.getString("visitor_token", null)
+            val freshToken = regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null)
 
             if (!freshToken.isNullOrEmpty()) {
                 val retryReq = builtRequest.newBuilder()
@@ -3838,61 +3957,107 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
     }
 
-    private fun bootstrapGuestToken() {
-        try {
-            android.util.Log.i("LocalMovieBoxServer", "Bootstrapping dynamic guest token via visitor-login...")
+    private fun getRegionalIp(region: String): String {
+        val r1 = (1..254).random()
+        val r2 = (1..254).random()
+        return when (region.uppercase()) {
+            "IN" -> "49.36.$r1.$r2"
+            "AU", "US" -> "101.160.$r1.$r2"
+            "DE" -> "85.214.$r1.$r2"
+            "NL" -> "145.14.$r1.$r2"
+            "FR" -> "51.15.$r1.$r2"
+            "IT" -> "151.15.$r1.$r2"
+            "MX" -> "189.130.$r1.$r2"
+            "ID" -> "103.10.$r1.$r2"
+            "PH" -> "112.198.$r1.$r2"
+            "MY" -> "175.136.$r1.$r2"
+            "BR" -> "177.136.$r1.$r2"
+            "RU" -> "95.173.$r1.$r2"
+            "KE" -> "197.237.$r1.$r2"
+            "NG" -> "102.89.$r1.$r2"
+            "CI" -> "160.154.$r1.$r2"
+            "DZ" -> "197.112.$r1.$r2"
+            "PK" -> "111.119.$r1.$r2"
+            "BD" -> "103.242.$r1.$r2"
+            else -> "49.36.$r1.$r2"
+        }
+    }
 
-            val devId = getDeviceId()
-            val visitorPayload = toJsonString(mapOf("device_id" to devId, "deviceId" to devId))
+    fun preBootstrapRegionToken(targetRegion: String) {
+        bootstrapGuestToken(targetRegion)
+    }
 
-            val rawResponse = makeOfficialRequest(
-                method = "POST",
-                endpoint = "/wefeed-mobile-bff/user-api/visitor-login",
-                queryParams = emptyMap(),
-                bodyString = visitorPayload
-            )
+    private fun bootstrapGuestToken(targetRegion: String = "") {
+        val prefs = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
+        val region = if (targetRegion.isNotEmpty()) targetRegion.uppercase() else (prefs.getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN")
+        val lock = tokenLocks.computeIfAbsent(region) { Any() }
 
-            val map = parseJsonToMap(rawResponse)
+        synchronized(lock) {
+            val existing = regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null)
+            if (!existing.isNullOrEmpty() && !isTokenExpired(existing)) {
+                regionalGuestTokens[region] = existing
+                return
+            }
 
-            val data = map["data"] as? Map<String, Any?>
+            try {
+                android.util.Log.i("LocalMovieBoxServer", "Bootstrapping dynamic guest token via visitor-login for region $region...")
 
-            val token = data?.get("token")?.toString()
+                val devId = getDeviceId(region)
+                val visitorPayload = toJsonString(mapOf("device_id" to devId, "deviceId" to devId))
 
-            if (!token.isNullOrEmpty()) {
-                guestToken = token
+                val rawResponse = makeOfficialRequest(
+                    method = "POST",
+                    endpoint = "/wefeed-mobile-bff/user-api/visitor-login",
+                    queryParams = emptyMap(),
+                    bodyString = visitorPayload,
+                    targetRegion = region
+                )
 
-                val prefs = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
+                val map = parseJsonToMap(rawResponse)
 
-                prefs.edit().putString("visitor_token", token).apply()
+                val data = map["data"] as? Map<String, Any?>
 
-                if (prefs.getString("user_auth_token", null).isNullOrEmpty()) {
-                    prefs.edit().putString("auth_token", token).apply()
+                val token = data?.get("token")?.toString()
+
+                if (!token.isNullOrEmpty()) {
+                    regionalGuestTokens[region] = token
+
+                    prefs.edit()
+                        .putString("visitor_token_$region", token)
+                        .putString("visitor_token", token)
+                        .apply()
+
+                    if (prefs.getString("user_auth_token", null).isNullOrEmpty()) {
+                        prefs.edit().putString("auth_token", token).apply()
+
+                    }
+
+                    android.util.Log.i("LocalMovieBoxServer", "Successfully bootstrapped dynamic visitor token for $region: $token")
+
+                } else {
+                    android.util.Log.e("LocalMovieBoxServer", "visitor-login did not return a token: $rawResponse")
 
                 }
 
-                android.util.Log.i("LocalMovieBoxServer", "Successfully bootstrapped dynamic visitor token: $token")
-
-            } else {
-                android.util.Log.e("LocalMovieBoxServer", "visitor-login did not return a token: $rawResponse")
+            } catch (e: Exception) {
+                android.util.Log.e("LocalMovieBoxServer", "Error bootstrapping visitor token", e)
 
             }
-
-        } catch (e: Exception) {
-            android.util.Log.e("LocalMovieBoxServer", "Error bootstrapping visitor token", e)
-
         }
 
     }
 
-    private fun getDeviceId(): String {
+    private fun getDeviceId(targetRegion: String = ""): String {
         val prefs = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
+        val region = if (targetRegion.isNotEmpty()) targetRegion.uppercase() else (prefs.getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN")
+        val key = if (region == "IN") "device_id" else "device_id_$region"
 
-        var deviceId = prefs.getString("device_id", null)
+        var deviceId = prefs.getString(key, null)
 
         if (deviceId.isNullOrEmpty()) {
             deviceId = java.util.UUID.randomUUID().toString().replace("-", "")
 
-            prefs.edit().putString("device_id", deviceId).apply()
+            prefs.edit().putString(key, deviceId).apply()
 
         }
 

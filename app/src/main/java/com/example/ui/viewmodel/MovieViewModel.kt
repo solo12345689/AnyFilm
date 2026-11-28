@@ -192,7 +192,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // UI Dashboard State
-    var selectedCategoryTab by mutableStateOf(2) // Defaults to Movies (ID 2)
+    var selectedCategoryTab by mutableStateOf(0) // Defaults to Home (ID 0)
     var selectedSubject by mutableStateOf<MovieSubject?>(null)
     var originalSubjectDetail by mutableStateOf<MovieSubject?>(null)
     var maxSeasonLimitConstraint by mutableStateOf<Int?>(null)
@@ -229,6 +229,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     private val categorySectionsCache = mutableMapOf<String, List<CategorySection>>()
 
+    private val currentProviderKey: String
+        get() = if (isCastle) "castle" else if (isAniFam) "anifam" else "moviebox_${prefs.localIso.lowercase().ifEmpty { "in" }}"
+
     private val providerSelectedTab = mutableMapOf<String, Int>(
         PreferencesManager.PROVIDER_MOVIEBOX to 2,
         PreferencesManager.PROVIDER_CASTLE to 0,
@@ -240,6 +243,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     var isSearching by mutableStateOf(false)
     var isDashboardLoading by mutableStateOf(false)
+    var isCategoryLoading by mutableStateOf(false)
     var searchQuery by mutableStateOf("")
 
     private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
@@ -559,7 +563,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     // Dynamic Categories
     private val defaultMovieBoxCategories = listOf(
-        2 to "Home",
+        0 to "Home",
         5 to "Series",
         8 to "Anime",
         18 to "Asian"
@@ -616,12 +620,22 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     var updateStatusMessage by mutableStateOf("")
 
     init {
+        // Auto-migrate legacy blocked regions (CA, UK) to Australia (English/Hollywood)
+        if (prefs.localIso.lowercase() in listOf("ca", "uk", "gb")) {
+            prefs.localIso = "au"
+            prefs.spCode = "50501"
+            prefs.localCountry = "Australia"
+            prefs.countryCode = "61"
+            customCountryIso = "au"
+            customMcc = "50501"
+        }
         if (prefs.mockHost.contains("10.0.2.2") || prefs.mockHost.contains("run.app") || prefs.mockHost.contains("ais-dev-") || prefs.mockHost.isEmpty()) {
             prefs.mockHost = "http://127.0.0.1:3000"
             mockHost = "http://127.0.0.1:3000"
         }
         loadActiveCategories()
         checkLockoutStatus()
+        autoDetectAndApplyLocation()
         loadDashboardContent()
         checkUserSession()
         loadSearchSuggestions()
@@ -936,7 +950,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         _trendingMovies.value = emptyList()
 
         loadActiveCategories()
-        val defaultTab = if (provider == PreferencesManager.PROVIDER_MOVIEBOX) 2 else 0
+        val defaultTab = 0
         val targetTab = providerSelectedTab[provider] ?: defaultTab
         selectedCategoryTab = if (_activeCategories.value.any { it.first == targetTab }) targetTab else (_activeCategories.value.firstOrNull()?.first ?: defaultTab)
 
@@ -975,7 +989,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     val parts = it.split(":")
                     if (parts.size == 2) {
                         val id = parts[0].toInt()
-                        val name = if ((!isAniFam && !isCastle && id == 2) || ((isAniFam || isCastle) && id == 0)) "Home" else parts[1]
+                        val name = if (id == 0) "Home" else parts[1]
                         id to name
                     } else null
                 }
@@ -1000,6 +1014,30 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         if (current.none { it.first == id }) {
             current.add(id to name)
             saveActiveCategories(current)
+            // Immediately prefetch this category so it loads instantly when clicked
+            prefetchCategory(id)
+        }
+    }
+
+    fun prefetchCategory(categoryId: Int) {
+        // If already cached in memory, no need to prefetch
+        if (categoryCache.containsKey("${currentProviderKey}_$categoryId") || 
+            categorySectionsCache.containsKey("${currentProviderKey}_$categoryId")) {
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cat = repository.getCategoryList(categoryId, 1, 50)
+                val sec = repository.getCategorySections(categoryId, 1, 50)
+                if (cat.isNotEmpty()) {
+                    categoryCache["${currentProviderKey}_$categoryId"] = cat
+                }
+                if (sec.isNotEmpty()) {
+                    categorySectionsCache["${currentProviderKey}_$categoryId"] = sec
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MovieViewModel", "Background prefetch failed for category $categoryId: ${e.message}")
+            }
         }
     }
     
@@ -1007,7 +1045,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         val current = _activeCategories.value.toMutableList()
         if (defaultCategories.none { it.first == id }) {
             current.removeAll { it.first == id }
-            categoryCache.remove("${activeProvider}_$id")
+            categoryCache.remove("${currentProviderKey}_$id")
             saveActiveCategories(current)
 
             // If user removed the currently active tab, switch back to the first available category
@@ -1668,44 +1706,195 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         return digest.joinToString("") { String.format("%02x", it) }
     }
 
-    fun applyCustomSandbox(mcc: String, iso: String) {
+    fun applyCustomSandbox(mcc: String, iso: String, isManual: Boolean = true) {
+        if (isManual) {
+            prefs.hasUserManuallySetLocation = true
+        }
         prefs.spCode = mcc
         prefs.localIso = iso
         val (country, code) = when (iso.lowercase()) {
             "in" -> "India" to "91"
             "us" -> "United States" to "1"
+            "au" -> "Australia" to "61"
+            "de" -> "Germany" to "49"
+            "nl" -> "Netherlands" to "31"
             "fr" -> "France" to "33"
-            "be" -> "Belgium" to "32"
             "it" -> "Italy" to "39"
+            "mx" -> "Mexico" to "52"
+            "id" -> "Indonesia" to "62"
+            "ph" -> "Philippines" to "63"
+            "my" -> "Malaysia" to "60"
             "br" -> "Brazil" to "55"
             "ru" -> "Russia" to "7"
-            "id" -> "Indonesia" to "62"
-            else -> "United States" to "1"
+            "ke" -> "Kenya" to "254"
+            "ng" -> "Nigeria" to "234"
+            "ci" -> "Cote D'Ivoire" to "225"
+            "dz" -> "Algeria" to "213"
+            "pk" -> "Pakistan" to "92"
+            "bd" -> "Bangladesh" to "880"
+            else -> "India" to "91"
         }
         prefs.localCountry = country
         prefs.countryCode = code
         customMcc = mcc
         customCountryIso = iso
 
-        // Clear in-memory caches to force fresh fetch for new region
-        categoryCache.clear()
-        categorySectionsCache.clear()
-        _trendingMovies.value = emptyList()
-        _categoryMovies.value = emptyList()
-        _categorySections.value = emptyList()
-        repository.clearFeedCache()
+        // Instantly display cached data for the selected region (0ms switch)
+        val currentTab = selectedCategoryTab
+        val cachedCat = repository.getCachedCategoryList(currentTab)
+        val cachedSec = repository.getCachedCategorySections(currentTab)
+        val cachedTrending = repository.getCachedTrending()
 
-        // Invalidate local proxy cache and guest token for the new region
+        if (cachedCat.isNotEmpty() || cachedSec.isNotEmpty() || cachedTrending.isNotEmpty()) {
+            if (cachedCat.isNotEmpty()) _categoryMovies.value = cachedCat
+            if (cachedSec.isNotEmpty()) _categorySections.value = cachedSec
+            if (cachedTrending.isNotEmpty()) _trendingMovies.value = cachedTrending
+            isDashboardLoading = false
+        } else {
+            isDashboardLoading = true
+            _categoryMovies.value = emptyList()
+            _categorySections.value = emptyList()
+            _trendingMovies.value = emptyList()
+        }
+
+        // Fetch fresh content across all tabs in background
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val client = okhttp3.OkHttpClient.Builder().connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS).build()
-                val req = okhttp3.Request.Builder().url("http://127.0.0.1:3000/clear-cache").build()
-                client.newCall(req).execute().close()
+                val server = com.example.data.network.LocalMovieBoxServer.getInstance(getApplication(), 3000)
+                server.preBootstrapRegionToken(iso.uppercase())
             } catch (_: Exception) {}
+
             withContext(Dispatchers.Main) {
-                loadDashboardContent()
-                loadSearchSuggestions()
+                refreshAllTabs(forceNetwork = true)
             }
+        }
+    }
+
+    fun autoDetectAndApplyLocation() {
+        if (prefs.hasUserManuallySetLocation) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val detectedIso = com.example.util.GeoLocationDetector.detectCountryIso(getApplication())
+                val isoUpper = detectedIso.uppercase()
+
+                // Check supported regions
+                val (mcc, country, code) = when (isoUpper) {
+                    "AU" -> Triple("50501", "Australia", "61")
+                    "DE" -> Triple("26201", "Germany", "49")
+                    "MX" -> Triple("334020", "Mexico", "52")
+                    "CI" -> Triple("61203", "Cote D'Ivoire", "225")
+                    "MY" -> Triple("50212", "Malaysia", "60")
+                    "PH" -> Triple("51503", "Philippines", "63")
+                    "NL" -> Triple("20404", "Netherlands", "31")
+                    "PK" -> Triple("41001", "Pakistan", "92")
+                    "BD" -> Triple("47001", "Bangladesh", "880")
+                    "DZ" -> Triple("60301", "Algeria", "213")
+                    "KE" -> Triple("63902", "Kenya", "254")
+                    "ID" -> Triple("51010", "Indonesia", "62")
+                    "BR" -> Triple("72405", "Brazil", "55")
+                    "RU" -> Triple("25001", "Russia", "7")
+                    "NG" -> Triple("62120", "Nigeria", "234")
+                    "FR" -> Triple("20801", "France", "33")
+                    "IT" -> Triple("22201", "Italy", "39")
+                    "IN" -> Triple("40401", "India", "91")
+                    else -> Triple("40401", "India", "91") // Default fallback to India if not in list
+                }
+
+                val finalIso = if (mcc == "40401" && isoUpper != "IN") "in" else isoUpper.lowercase()
+
+                // Configure Live TV default based on user location (IN -> IN_GEO India Geo-Locked)
+                try {
+                    val liveTvPrefs = getApplication<Application>().getSharedPreferences("livetv_prefs", android.content.Context.MODE_PRIVATE)
+                    if (!liveTvPrefs.getBoolean("livetv_user_manually_set", false)) {
+                        val (tvCode, tvName, tvFlag) = if (isoUpper == "IN" || finalIso == "in") {
+                            Triple("IN_GEO", "India Geo-Locked", "🇮🇳")
+                        } else {
+                            getLiveTvInfoForIso(isoUpper)
+                        }
+                        liveTvPrefs.edit()
+                            .putString("selected_country_code", tvCode)
+                            .putString("selected_country_name", tvName)
+                            .putString("selected_country_flag", tvFlag)
+                            .apply()
+                    }
+                } catch (_: Exception) {}
+
+                // If location is different than currently saved, apply it
+                if (prefs.localIso != finalIso) {
+                    withContext(Dispatchers.Main) {
+                        applyCustomSandbox(mcc, finalIso, isManual = false)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun getLiveTvInfoForIso(iso: String): Triple<String, String, String> {
+        return when (iso.uppercase()) {
+            "IN" -> Triple("IN_GEO", "India Geo-Locked", "🇮🇳")
+            "AU" -> Triple("AU", "Australia", "🇦🇺")
+            "DE" -> Triple("DE", "Germany", "🇩🇪")
+            "MX" -> Triple("MX", "Mexico", "🇲🇽")
+            "MY" -> Triple("MY", "Malaysia", "🇲🇾")
+            "PH" -> Triple("PH", "Philippines", "🇵🇭")
+            "NL" -> Triple("NL", "Netherlands", "🇳🇱")
+            "PK" -> Triple("PK", "Pakistan", "🇵🇰")
+            "BD" -> Triple("BD", "Bangladesh", "🇧🇩")
+            "DZ" -> Triple("DZ", "Algeria", "🇩🇿")
+            "KE" -> Triple("KE", "Kenya", "🇰🇪")
+            "CI" -> Triple("CI", "Cote D'Ivoire", "🇨🇮")
+            "ID" -> Triple("ID", "Indonesia", "🇮🇩")
+            "BR" -> Triple("BR", "Brazil", "🇧🇷")
+            "RU" -> Triple("RU", "Russia", "🇷🇺")
+            "NG" -> Triple("NG", "Nigeria", "🇳🇬")
+            "FR" -> Triple("FR", "France", "🇫🇷")
+            "IT" -> Triple("IT", "Italy", "🇮🇹")
+            else -> Triple("IN_GEO", "India Geo-Locked", "🇮🇳")
+        }
+    }
+
+    fun refreshAllTabs(forceNetwork: Boolean = true) {
+        val currentTab = selectedCategoryTab
+        val defaultHomeTab = if (isCastle || isAniFam) 0 else 2
+
+        // 1. Immediately refresh currently active tab so UI updates right away
+        if (currentTab == defaultHomeTab) {
+            loadDashboardContent(forceNetwork = forceNetwork)
+        } else {
+            loadCategoryList(currentTab, forceNetwork = forceNetwork)
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val trending = repository.getTrending(1, 20)
+                    if (trending.isNotEmpty()) _trendingMovies.value = trending
+                } catch (_: Exception) {}
+            }
+        }
+
+        // 2. Refresh ALL other active tabs (Home, Series, Anime, Asian, etc.) concurrently in the background
+        viewModelScope.launch {
+            val otherTabs = _activeCategories.value
+                .map { it.first }
+                .filter { it != currentTab }
+
+            otherTabs.forEach { tabId ->
+                launch(Dispatchers.IO) {
+                    try {
+                        val (catList, catSec) = coroutineScope {
+                            val listDef = async { repository.getCategoryList(tabId, 1, 50) }
+                            val secDef = async { repository.getCategorySections(tabId, 1, 50) }
+                            Pair(listDef.await(), secDef.await())
+                        }
+                        if (catList.isNotEmpty()) {
+                            categoryCache["${currentProviderKey}_$tabId"] = catList
+                        }
+                        if (catSec.isNotEmpty()) {
+                            categorySectionsCache["${currentProviderKey}_$tabId"] = catSec
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+            loadSearchSuggestions()
         }
     }
 
@@ -1718,21 +1907,24 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     fun updateMockHost(host: String) {
         prefs.mockHost = host
         mockHost = host
-        loadDashboardContent()
+        loadDashboardContent(forceNetwork = true)
     }
 
-    fun loadDashboardContent() {
+    fun loadDashboardContent(forceNetwork: Boolean = false) {
         val cachedSec = repository.getCachedCategorySections(selectedCategoryTab)
         val cachedCat = repository.getCachedCategoryList(selectedCategoryTab)
         val cachedTrending = repository.getCachedTrending()
 
-        if (cachedSec.isNotEmpty() || cachedCat.isNotEmpty()) {
-            _categorySections.value = cachedSec
-            _categoryMovies.value = cachedCat
-            _trendingMovies.value = cachedTrending
+        if (cachedSec.isNotEmpty() || cachedCat.isNotEmpty() || cachedTrending.isNotEmpty()) {
+            if (cachedSec.isNotEmpty()) _categorySections.value = cachedSec
+            if (cachedCat.isNotEmpty()) _categoryMovies.value = cachedCat
+            if (cachedTrending.isNotEmpty()) _trendingMovies.value = cachedTrending
             isDashboardLoading = false
         } else {
             isDashboardLoading = true
+            _categorySections.value = emptyList()
+            _categoryMovies.value = emptyList()
+            _trendingMovies.value = emptyList()
         }
 
         viewModelScope.launch {
@@ -1747,11 +1939,11 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (trending.isNotEmpty()) _trendingMovies.value = trending
                 if (categories.isNotEmpty()) {
-                    categoryCache["${activeProvider}_$selectedCategoryTab"] = categories
+                    categoryCache["${currentProviderKey}_$selectedCategoryTab"] = categories
                     _categoryMovies.value = categories
                 }
                 if (sections.isNotEmpty()) {
-                    categorySectionsCache["${activeProvider}_$selectedCategoryTab"] = sections
+                    categorySectionsCache["${currentProviderKey}_$selectedCategoryTab"] = sections
                     _categorySections.value = sections
                 }
 
@@ -1779,7 +1971,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     _activeCategories.value.filter { it.first != selectedCategoryTab }.forEach { cat ->
                         try {
                             val catData = repository.getCategoryList(cat.first, 1, 30)
-                            categoryCache["${activeProvider}_${cat.first}"] = catData
+                            categoryCache["${currentProviderKey}_${cat.first}"] = catData
                         } catch (_: Exception) {}
                     }
                 }
@@ -1787,23 +1979,32 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 android.util.Log.e("MovieViewModel", "Failed to load dashboard content", e)
             } finally {
                 isDashboardLoading = false
+                isCategoryLoading = false
             }
         }
     }
 
-    fun loadCategoryList(categoryId: Int) {
+    fun loadCategoryList(categoryId: Int, forceNetwork: Boolean = false) {
         selectedCategoryTab = categoryId
         
         // Immediately show cached data if available (RAM or Disk) for instant 0ms switching
         val cachedCat = repository.getCachedCategoryList(categoryId)
         val cachedSec = repository.getCachedCategorySections(categoryId)
         if (cachedCat.isNotEmpty()) {
-            categoryCache["${activeProvider}_$categoryId"] = cachedCat
+            categoryCache["${currentProviderKey}_$categoryId"] = cachedCat
             _categoryMovies.value = cachedCat
         }
         if (cachedSec.isNotEmpty() && (!isCastle || cachedSec.size > 1 || categoryId == 0)) {
-            categorySectionsCache["${activeProvider}_$categoryId"] = cachedSec
+            categorySectionsCache["${currentProviderKey}_$categoryId"] = cachedSec
             _categorySections.value = cachedSec
+        }
+
+        if (cachedCat.isEmpty() && cachedSec.isEmpty()) {
+            _categoryMovies.value = emptyList()
+            _categorySections.value = emptyList()
+            isCategoryLoading = true
+        } else {
+            isCategoryLoading = false
         }
 
         viewModelScope.launch {
@@ -1814,11 +2015,11 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     Pair(catDeferred.await(), secDeferred.await())
                 }
                 if (categories.isNotEmpty()) {
-                    categoryCache["${activeProvider}_$categoryId"] = categories
+                    categoryCache["${currentProviderKey}_$categoryId"] = categories
                     _categoryMovies.value = categories
                 }
                 if (sections.isNotEmpty()) {
-                    categorySectionsCache["${activeProvider}_$categoryId"] = sections
+                    categorySectionsCache["${currentProviderKey}_$categoryId"] = sections
                     _categorySections.value = sections
                 }
                 // Pre-fetch details and warm up posters in the background
@@ -1842,6 +2043,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to load category list", e)
+            } finally {
+                isDashboardLoading = false
+                isCategoryLoading = false
             }
         }
     }
@@ -2139,18 +2343,16 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectEpisode(episode: Episode) {
-        currentEpisode = episode
         val subject = selectedSubject ?: return
+        isPlaying = false
         isPlaybackLoading = true
+        // Immediately reset playbackProgressMs so player never bleeds old episode position into new episode
+        playbackProgressMs = 0L
+        mediaDurationMs = 0L
+
         viewModelScope.launch {
             try {
-                val resolvedPlayInfo = repository.getPlayInfo(
-                    subject.id,
-                    episode.seasonNumber,
-                    episode.episodeNumber,
-                    resourceId = selectedResource?.resourceId
-                )
-                // Fetch history before setting playInfo to prevent race condition with ExoPlayer
+                // Fetch saved watch history for THIS specific episode BEFORE setting currentEpisode
                 val cleanSubjectId = subject.id.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
                 val prefix = when {
                     isCastle -> "castle"
@@ -2160,13 +2362,25 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 val historyId = "${prefix}_${cleanSubjectId}_S${episode.seasonNumber}_E${episode.episodeNumber}"
                 val existingProgress = repository.getHistoryById(historyId)
                     ?: repository.getHistoryById("${subject.id}_S${episode.seasonNumber}_E${episode.episodeNumber}")
-                if (existingProgress != null) {
-                    playbackProgressMs = existingProgress.seeTime
-                    mediaDurationMs = existingProgress.totalTime
-                } else {
-                    playbackProgressMs = 0L
-                    mediaDurationMs = 0L
-                }
+                
+                val resumePos = if (existingProgress != null) {
+                    if (existingProgress.totalTime > 0 && existingProgress.seeTime >= existingProgress.totalTime * 0.95f) {
+                        0L
+                    } else {
+                        existingProgress.seeTime
+                    }
+                } else 0L
+
+                currentEpisode = episode
+                playbackProgressMs = resumePos
+                mediaDurationMs = existingProgress?.totalTime ?: 0L
+
+                val resolvedPlayInfo = repository.getPlayInfo(
+                    subject.id,
+                    episode.seasonNumber,
+                    episode.episodeNumber,
+                    resourceId = selectedResource?.resourceId
+                )
 
                 selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
@@ -2283,56 +2497,77 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         if (!targetEpDir.exists()) targetEpDir.mkdirs()
         viewModelScope.launch(Dispatchers.IO) {
             val client = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
 
+            // Deduplicate incoming subtitles by normalized language and URL so we download only 1 clean file per language
+            val uniqueSubs = mutableListOf<com.example.data.model.SubtitleItem>()
+            val seenUrls = mutableSetOf<String>()
+            val seenLangs = mutableSetOf<String>()
+
+            for (sub in subtitles) {
+                if (sub.url.isBlank()) continue
+                val raw = sub.language.trim().ifBlank { "Track" }
+                val norm = com.example.ui.screens.mapLanguageCodeToName(raw).lowercase()
+                if (seenUrls.add(sub.url.trim().lowercase()) && seenLangs.add(norm)) {
+                    uniqueSubs.add(sub)
+                }
+            }
+
             val subArray = org.json.JSONArray()
-            val usedNames = mutableSetOf<String>()
+            val usedFileNames = mutableSetOf<String>()
+            val jobs = mutableListOf<kotlinx.coroutines.Job>()
 
-            for ((index, sub) in subtitles.withIndex()) {
-                try {
-                    if (sub.url.isBlank()) continue
-                    val ext = if (sub.url.contains(".vtt", ignoreCase = true) || sub.format.equals("vtt", ignoreCase = true)) "vtt" else "srt"
-                    val rawLang = sub.language.trim().ifBlank { "Track ${index + 1}" }
-                    val safeLang = rawLang.replace(Regex("[/\\\\:*?\"<>|]"), " ").replace(Regex("\\s+"), " ").trim()
-                    var fileName = "$safeLang.$ext"
-                    var counter = 2
-                    while (usedNames.contains(fileName.lowercase())) {
-                        fileName = "$safeLang ($counter).$ext"
-                        counter++
-                    }
-                    usedNames.add(fileName.lowercase())
-                    val subFile = java.io.File(targetEpDir, fileName)
+            for (sub in uniqueSubs) {
+                val job = launch {
+                    try {
+                        val ext = if (sub.url.contains(".vtt", ignoreCase = true) || sub.format.equals("vtt", ignoreCase = true)) "vtt" else "srt"
+                        val displayLang = com.example.ui.screens.mapLanguageCodeToName(sub.language.trim().ifBlank { "Unknown" })
+                        val safeLang = displayLang.replace(Regex("[/\\\\:*?\"<>|]"), " ").replace(Regex("\\s+"), " ").trim()
+                        val fileName = "$safeLang.$ext"
 
-                    if (!subFile.exists() || subFile.length() == 0L) {
-                        val referer = if (sub.url.contains("anifam")) "https://anifam.net/" else "https://moviebox.ph/"
-                        val req = okhttp3.Request.Builder()
-                            .url(sub.url)
-                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                            .header("Referer", referer)
-                            .build()
-                        client.newCall(req).execute().use { resp ->
-                            if (resp.isSuccessful) {
-                                val bytes = resp.body?.bytes()
-                                if (bytes != null && bytes.isNotEmpty()) {
-                                    subFile.writeBytes(bytes)
+                        synchronized(usedFileNames) {
+                            if (!usedFileNames.add(fileName.lowercase())) return@launch
+                        }
+
+                        val subFile = java.io.File(targetEpDir, fileName)
+
+                        if (!subFile.exists() || subFile.length() == 0L) {
+                            val referer = if (sub.url.contains("anifam")) "https://anifam.net/" else "https://moviebox.ph/"
+                            val req = okhttp3.Request.Builder()
+                                .url(sub.url)
+                                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                                .header("Referer", referer)
+                                .build()
+                            client.newCall(req).execute().use { resp ->
+                                if (resp.isSuccessful) {
+                                    val bytes = resp.body?.bytes()
+                                    if (bytes != null && bytes.isNotEmpty()) {
+                                        subFile.writeBytes(bytes)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (subFile.exists() && subFile.length() > 0) {
-                        val item = org.json.JSONObject()
-                        item.put("language", rawLang)
-                        item.put("fileName", fileName)
-                        subArray.put(item)
+                        if (subFile.exists() && subFile.length() > 0) {
+                            synchronized(subArray) {
+                                val item = org.json.JSONObject()
+                                item.put("language", displayLang)
+                                item.put("fileName", fileName)
+                                subArray.put(item)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("MovieViewModel", "Subtitle download failed for ${sub.language}: ${e.message}")
                     }
-                } catch (e: Exception) {
-                    android.util.Log.w("MovieViewModel", "Subtitle download failed for ${sub.language}: ${e.message}")
                 }
+                jobs.add(job)
             }
+
+            // Wait for all subtitles to finish downloading
+            jobs.forEach { it.join() }
 
             if (subArray.length() > 0) {
                 try {
@@ -2341,6 +2576,22 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (_: Exception) {}
             }
         }
+    }
+
+    private fun resolveBestSubtitles(
+        subject: MovieSubject,
+        seasonNumber: Int = 0,
+        episodeNumber: Int = 0,
+        primarySubs: List<com.example.data.model.SubtitleItem>
+    ): List<com.example.data.model.SubtitleItem> {
+        if (primarySubs.isNotEmpty()) return primarySubs
+        if (playInfo?.subTitleList?.isNotEmpty() == true) {
+            val currentEp = currentEpisode
+            if (currentEp == null || (currentEp.seasonNumber == seasonNumber && currentEp.episodeNumber == episodeNumber)) {
+                return playInfo!!.subTitleList
+            }
+        }
+        return emptyList()
     }
 
     fun downloadMovieDirect(
@@ -2389,7 +2640,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
                 val safeTitle = subject.name
                 val cookies = targetStream?.cookie ?: ""
-                startDownload(context, subject, safeTitle, dlUrl, cookies, playInfoResult.subTitleList)
+                val resolvedSubs = resolveBestSubtitles(subject, 0, 0, playInfoResult.subTitleList)
+                startDownload(context, subject, safeTitle, dlUrl, cookies, resolvedSubs)
             } catch (e: Exception) {
                 safeToast(context, "Download failed: ${e.message}")
             }
@@ -2425,7 +2677,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
                 val safeTitle = "${subject.name} S${episode.seasonNumber}E${episode.episodeNumber.toString().padStart(2, '0')}"
                 val cookies = stream?.cookie ?: ""
-                startDownload(context, subject, safeTitle, streamUrl, cookies, playInfoResult.subTitleList)
+                val resolvedSubs = resolveBestSubtitles(subject, episode.seasonNumber, episode.episodeNumber, playInfoResult.subTitleList)
+                startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs)
             } catch (e: Exception) {
                 safeToast(context, "Download failed: ${e.message}")
             }
@@ -2766,7 +3019,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     if (streamUrl.isNotEmpty() && !streamUrl.contains("b164fbfb4347792950bdfbfb563d39d9.mp4")) {
                         val safeTitle = "${subject.name} S${ep.seasonNumber}E${ep.episodeNumber.toString().padStart(2, '0')}"
                         val cookies = stream?.cookie ?: ""
-                        startDownload(context, subject, safeTitle, streamUrl, cookies, playInfoResult.subTitleList)
+                        val resolvedSubs = resolveBestSubtitles(subject, ep.seasonNumber, ep.episodeNumber, playInfoResult.subTitleList)
+                        startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs)
                         queuedCount++
                         withContext(Dispatchers.Main) {
                             onProgressUpdate?.invoke(queuedCount, episodes.size)
@@ -3152,6 +3406,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     // Save playback position tick
     fun updatePlaybackProgress(positionMs: Long, durationMs: Long) {
+        if (isPlaybackLoading) return // Never record progress while switching or loading an episode
         playbackProgressMs = positionMs
         mediaDurationMs = durationMs
         

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +95,122 @@ private val moshi = Moshi.Builder()
 
 private var fallbackKeysCache: List<FallbackChannelKey>? = null
 private var cachedCountries: List<CountryItem>? = null
+private var cachedDynamicJioCookie: String? = null
+private var jioCookieFetchTime: Long = 0L
+
+private fun getActiveDynamicJioCookie(): String? {
+    val now = System.currentTimeMillis()
+    if (!cachedDynamicJioCookie.isNullOrBlank() && (now - jioCookieFetchTime < 15 * 60 * 1000L)) {
+        return cachedDynamicJioCookie
+    }
+    return try {
+        val cReq = Request.Builder()
+            .url("https://allinonereborn2.online/jstrweb2/cookies.json?t=$now")
+            .header("User-Agent", "Mozilla/5.0")
+            .build()
+        val cResp = liveHttpClient.newCall(cReq).execute()
+        val cBody = cResp.body?.string() ?: ""
+        val listType = Types.newParameterizedType(List::class.java, Map::class.java)
+        val mapAdapter = moshi.adapter<List<Map<String, Any>>>(listType)
+        val cookieList = mapAdapter.fromJson(cBody)
+        val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
+        val token = if (!fullCookie.isNullOrBlank()) {
+            fullCookie.substringAfter("__hdnea__=").trim()
+        } else null
+        if (!token.isNullOrBlank()) {
+            cachedDynamicJioCookie = token
+            jioCookieFetchTime = now
+        }
+        cachedDynamicJioCookie
+    } catch (_: Exception) {
+        cachedDynamicJioCookie
+    }
+}
+
+// 6 Hours Cache Expiration Policy
+private const val CHANNELS_CACHE_EXPIRY_MS = 6 * 60 * 60 * 1000L // 6 hours in milliseconds
+
+// In-memory cache for ultra-fast instant tab switching
+private val cachedChannelsByCountry = java.util.concurrent.ConcurrentHashMap<String, List<UnifiedChannel>>()
+private val channelsMemoryFetchTime = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+// Persistent disk cache helpers
+private fun getChannelsCacheFile(context: Context, countryCode: String): java.io.File {
+    return java.io.File(context.cacheDir, "channels_cache_${countryCode.lowercase()}.json")
+}
+
+private fun loadChannelsFromDisk(context: Context, countryCode: String): List<UnifiedChannel>? {
+    return try {
+        val file = getChannelsCacheFile(context, countryCode)
+        if (!file.exists() || file.length() == 0L) return null
+        
+        // Auto-remove and expire cache if older than 6 hours
+        val age = System.currentTimeMillis() - file.lastModified()
+        if (age > CHANNELS_CACHE_EXPIRY_MS) {
+            file.delete()
+            return null
+        }
+        
+        val json = file.readText()
+        val listType = Types.newParameterizedType(List::class.java, UnifiedChannel::class.java)
+        val adapter = moshi.adapter<List<UnifiedChannel>>(listType)
+        adapter.fromJson(json)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun saveChannelsToDisk(context: Context, countryCode: String, channels: List<UnifiedChannel>) {
+    try {
+        if (channels.isEmpty()) return
+        val file = getChannelsCacheFile(context, countryCode)
+        val listType = Types.newParameterizedType(List::class.java, UnifiedChannel::class.java)
+        val adapter = moshi.adapter<List<UnifiedChannel>>(listType)
+        val json = adapter.toJson(channels)
+        file.writeText(json)
+        file.setLastModified(System.currentTimeMillis())
+    } catch (_: Exception) {}
+}
+
+@Composable
+fun ChannelLogoImage(
+    logoUrl: String?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    placeholderColor: Color = Color(0xFF1E1E22),
+    contentScale: ContentScale = ContentScale.Fit
+) {
+    if (!logoUrl.isNullOrBlank()) {
+        val context = LocalContext.current
+        val imageRequest = remember(logoUrl) {
+            val referer = when {
+                logoUrl.contains("lyngsat", ignoreCase = true) -> "https://www.lyngsat.com/"
+                logoUrl.contains("wikimedia", ignoreCase = true) -> "https://commons.wikimedia.org/"
+                logoUrl.contains("wikia", ignoreCase = true) || logoUrl.contains("fandom", ignoreCase = true) -> "https://www.fandom.com/"
+                else -> "https://google.com/"
+            }
+            coil.request.ImageRequest.Builder(context)
+                .data(logoUrl)
+                .setHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                .setHeader("Referer", referer)
+                .memoryCacheKey(logoUrl)
+                .diskCacheKey(logoUrl)
+                .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                .networkCachePolicy(coil.request.CachePolicy.ENABLED)
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = imageRequest,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+            placeholder = androidx.compose.ui.graphics.painter.ColorPainter(placeholderColor),
+            error = androidx.compose.ui.graphics.painter.ColorPainter(placeholderColor)
+        )
+    }
+}
 
 private data class ZioChannelInfo(
     val id: String,
@@ -249,6 +367,13 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("livetv_prefs", Context.MODE_PRIVATE) }
+    val appIcon = remember(context) {
+        try {
+            context.packageManager.getApplicationIcon(context.packageName)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -256,19 +381,31 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
         }
     }
 
-    // Persistent country selection (Default on fresh install is India IPTV)
+    // Persistent country selection (Default on fresh install is India Geo-Locked)
     var selectedCountryCode by remember {
-        mutableStateOf(prefs.getString("selected_country_code", "IN") ?: "IN")
+        mutableStateOf(prefs.getString("selected_country_code", "IN_GEO") ?: "IN_GEO")
     }
     var selectedCountryName by remember {
-        mutableStateOf(prefs.getString("selected_country_name", "India") ?: "India")
+        mutableStateOf(prefs.getString("selected_country_name", "India Geo-Locked") ?: "India Geo-Locked")
     }
     var selectedCountryFlag by remember {
         mutableStateOf(prefs.getString("selected_country_flag", "🇮🇳") ?: "🇮🇳")
     }
 
-    var channels by remember { mutableStateOf<List<UnifiedChannel>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var channels by remember(selectedCountryCode) {
+        val memTime = channelsMemoryFetchTime[selectedCountryCode] ?: 0L
+        val isMemValid = (System.currentTimeMillis() - memTime) <= CHANNELS_CACHE_EXPIRY_MS
+        val initialList = if (isMemValid) {
+            cachedChannelsByCountry[selectedCountryCode] ?: emptyList()
+        } else {
+            cachedChannelsByCountry.remove(selectedCountryCode)
+            emptyList()
+        }
+        mutableStateOf<List<UnifiedChannel>>(initialList)
+    }
+    var isLoading by remember(selectedCountryCode) {
+        mutableStateOf(channels.isEmpty())
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
@@ -295,54 +432,90 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
 
     // Load channels whenever selected country changes
     LaunchedEffect(selectedCountryCode) {
-        isLoading = true
         errorMessage = null
         selectedCategory = "All"
+
+        // 1. Instant display from disk cache if memory was empty
+        if (channels.isEmpty()) {
+            val diskCached = withContext(Dispatchers.IO) {
+                loadChannelsFromDisk(context, selectedCountryCode)
+            }
+            if (!diskCached.isNullOrEmpty()) {
+                cachedChannelsByCountry[selectedCountryCode] = diskCached
+                channelsMemoryFetchTime[selectedCountryCode] = System.currentTimeMillis()
+                channels = diskCached
+                isLoading = false
+            } else {
+                isLoading = true
+            }
+        }
         try {
             val fetchedChannels = withContext(Dispatchers.IO) {
                 if (selectedCountryCode == "IN_GEO") {
-                    // Fetch Jio catalog, FanCode playlist, and Sony LIV playlist concurrently
+                    // 1. Primary: Worker JioTV M3U playlist (Direct streams, ClearKeys, and tokens)
                     val jioDeferred = async {
                         try {
-                            val req = Request.Builder().url("https://livetgtv.lovable.app/api/public/channels").build()
-                            val resp = liveHttpClient.newCall(req).execute()
-                            val body = resp.body?.string() ?: ""
-                            val adapter = moshi.adapter(LiveChannelListResponse::class.java)
-                            val jioList = adapter.fromJson(body)?.channels ?: emptyList()
-                            val channels = jioList
-                                .filter { !it.category.equals("fancode", ignoreCase = true) && !it.id.startsWith("fc-") }
-                                .distinctBy { it.id }
-                                .map {
-                                    val fullLogo = if (it.logo?.startsWith("/") == true) {
-                                        "https://livetgtv.lovable.app${it.logo}"
-                                    } else {
-                                        it.logo
+                            val timestamp = System.currentTimeMillis()
+                            val jioUrls = listOf(
+                                "https://still-haze-50d5.lindahicks827.workers.dev/playlist.m3u?t=$timestamp",
+                                "https://livetgtv.lovable.app/api/public/playlist.m3u?t=$timestamp"
+                            )
+                            var parsedChannels = emptyList<UnifiedChannel>()
+                            for (jUrl in jioUrls) {
+                                try {
+                                    val req = Request.Builder()
+                                        .url(jUrl)
+                                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                                        .header("Pragma", "no-cache")
+                                        .build()
+                                    val resp = liveHttpClient.newCall(req).execute()
+                                    if (resp.isSuccessful) {
+                                        val body = resp.body?.string() ?: ""
+                                        val res = parseJioM3uChannels(body)
+                                        if (res.isNotEmpty()) {
+                                            parsedChannels = res
+                                            break
+                                        }
                                     }
-                                    val isKids = it.name.contains("cartoon", ignoreCase = true) ||
-                                            it.name.contains("pogo", ignoreCase = true) ||
-                                            it.name.contains("hungama", ignoreCase = true) ||
-                                            it.name.contains("disney", ignoreCase = true) ||
-                                            it.name.contains("nick", ignoreCase = true) ||
-                                            it.name.contains("sonic", ignoreCase = true) ||
-                                            it.name.contains("animax", ignoreCase = true) ||
-                                            it.name.contains("power kids", ignoreCase = true) ||
-                                            it.name.contains("gubbare", ignoreCase = true) ||
-                                            (it.category?.contains("kid", ignoreCase = true) == true)
-                                    val finalCat = if (isKids) "Kids" else (it.category?.ifBlank { "Indian TV" } ?: "Indian TV")
-                                    UnifiedChannel(
-                                        id = it.id,
-                                        name = it.name,
-                                        logo = fullLogo,
-                                        category = finalCat,
-                                        isJioTv = true
-                                    )
-                                }
-                            Pair(channels, jioList)
+                                } catch (_: Exception) {}
+                            }
+
+                            // Secondary fallback: if primary playlist failed or empty, fallback to Manish worker
+                            if (parsedChannels.isEmpty()) {
+                                try {
+                                    val (manishList, _, _) = fetchManishWorkerChannels()
+                                    parsedChannels = manishList.mapNotNull { item ->
+                                        val name = item.name?.trim() ?: return@mapNotNull null
+                                        val id = item.id?.trim()?.ifBlank { null }
+                                            ?: "mw-${name.lowercase().replace(Regex("[^a-z0-9]"), "-")}"
+                                        val url = item.url?.trim() ?: ""
+                                        if (url.isBlank()) return@mapNotNull null
+                                        val rawCategory = item.category?.trim()?.ifBlank { null }
+                                            ?: item.cat?.trim()?.ifBlank { null }
+                                            ?: "General"
+                                        UnifiedChannel(
+                                            id = id,
+                                            name = name,
+                                            logo = item.logo?.trim(),
+                                            category = rawCategory,
+                                            streamUrl = url,
+                                            isJioTv = true,
+                                            directKeyId = item.keyId?.trim(),
+                                            directKey = item.key?.trim(),
+                                            directCookie = item.cookie?.trim(),
+                                            isDirectWorker = true
+                                        )
+                                    }
+                                } catch (_: Exception) {}
+                            }
+
+                            parsedChannels
                         } catch (_: Exception) {
-                            Pair(emptyList<UnifiedChannel>(), emptyList<LiveChannelItem>())
+                            emptyList()
                         }
                     }
 
+                    // 2. Always show FanCode (fancode.m3u) in its own category
                     val fancodeDeferred = async {
                         try {
                             val timestamp = System.currentTimeMillis()
@@ -369,6 +542,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         }
                     }
 
+                    // 3. Sony LIV (sony.m3u) strictly isolated in its own separate Sony LIV section
                     val sonyDeferred = async {
                         try {
                             val timestamp = System.currentTimeMillis()
@@ -381,7 +555,14 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                             val sonyResp = liveHttpClient.newCall(sonyReq).execute()
                             if (sonyResp.isSuccessful) {
                                 val sonyBody = sonyResp.body?.string() ?: ""
-                                parseM3uChannels(sonyBody)
+                                parseM3uChannels(sonyBody).map { ch ->
+                                    val mappedLogo = ch.logo?.takeIf { it.isNotBlank() } ?: getSonyChannelLogo(ch.name)
+                                    ch.copy(
+                                        category = "Sony LIV",
+                                        logo = mappedLogo,
+                                        isJioTv = false
+                                    )
+                                }
                             } else {
                                 emptyList()
                             }
@@ -390,152 +571,43 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         }
                     }
 
-                    val manishDeferred = async {
-                        try {
-                            val (manishList, _, _) = fetchManishWorkerChannels()
-                            manishList.mapNotNull { item ->
-                                val name = item.name?.trim() ?: return@mapNotNull null
-                                val id = item.id?.trim()?.ifBlank { null }
-                                    ?: "mw-${name.lowercase().replace(Regex("[^a-z0-9]"), "-")}"
-                                val url = item.url?.trim() ?: ""
-                                if (url.isBlank()) return@mapNotNull null
-                                val rawCategory = item.category?.trim()?.ifBlank { null }
-                                    ?: item.cat?.trim()?.ifBlank { null }
-                                    ?: "General"
-                                val isKids = name.contains("cartoon", ignoreCase = true) ||
-                                        name.contains("pogo", ignoreCase = true) ||
-                                        name.contains("hungama", ignoreCase = true) ||
-                                        name.contains("disney", ignoreCase = true) ||
-                                        name.contains("nick", ignoreCase = true) ||
-                                        name.contains("sonic", ignoreCase = true) ||
-                                        name.contains("animax", ignoreCase = true) ||
-                                        name.contains("power kids", ignoreCase = true) ||
-                                        name.contains("gubbare", ignoreCase = true) ||
-                                        rawCategory.contains("kid", ignoreCase = true)
-                                val cleanCategory = when {
-                                    isKids -> "Kids"
-                                    rawCategory.contains("sports", ignoreCase = true) -> "Sports"
-                                    rawCategory.contains("sunnxt", ignoreCase = true) -> "Entertainment"
-                                    rawCategory.contains("streamx", ignoreCase = true) -> "Entertainment"
-                                    rawCategory.equals("none", ignoreCase = true) || rawCategory.equals("unknown", ignoreCase = true) -> "General"
-                                    else -> rawCategory
-                                }
-                                UnifiedChannel(
-                                    id = id,
-                                    name = name,
-                                    logo = item.logo?.trim(),
-                                    category = cleanCategory,
-                                    streamUrl = url,
-                                    isJioTv = true,
-                                    directKeyId = item.keyId?.trim(),
-                                    directKey = item.key?.trim(),
-                                    directCookie = item.cookie?.trim(),
-                                    isDirectWorker = true
-                                )
-                            }
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
-                    }
-
-                    val zioDeferred = async {
-                        try {
-                            val (zioById, _) = fetchZioChannels()
-                            zioById.values.map { info ->
-                                val cleanName = info.name.trim()
-                                val id = info.id.ifBlank { "zio-${cleanName.lowercase().replace(Regex("[^a-z0-9]"), "-")}" }
-                                val rawCat = info.category
-                                val isKids = cleanName.contains("cartoon", ignoreCase = true) ||
-                                        cleanName.contains("pogo", ignoreCase = true) ||
-                                        cleanName.contains("hungama", ignoreCase = true) ||
-                                        cleanName.contains("disney", ignoreCase = true) ||
-                                        cleanName.contains("nick", ignoreCase = true) ||
-                                        cleanName.contains("sonic", ignoreCase = true) ||
-                                        cleanName.contains("animax", ignoreCase = true) ||
-                                        cleanName.contains("power kids", ignoreCase = true) ||
-                                        cleanName.contains("gubbare", ignoreCase = true) ||
-                                        rawCat.contains("kid", ignoreCase = true)
-                                val cleanCat = if (isKids) "Kids" else rawCat
-                                UnifiedChannel(
-                                    id = id,
-                                    name = cleanName,
-                                    logo = info.logo ?: "https://jiotv.catchup.cdn.jio.com/dare_images/images/${cleanName.replace(" ", "")}.png",
-                                    category = cleanCat,
-                                    streamUrl = info.url,
-                                    isJioTv = true,
-                                    directKeyId = info.keysMap.keys.firstOrNull(),
-                                    directKey = info.keysMap.values.firstOrNull(),
-                                    isDirectWorker = true
-                                )
-                            }
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
-                    }
-
-                    val (jioChannels, jioList) = jioDeferred.await()
+                    val jioChannels = jioDeferred.await()
                     val fancodeChannels = fancodeDeferred.await()
-                    val rawSony = sonyDeferred.await()
-                    val manishChannels = manishDeferred.await()
-                    val zioChannels = zioDeferred.await()
+                    val sonyChannels = sonyDeferred.await()
 
-                    val mappedSonyChannels = rawSony.map { ch ->
-                        val mappedLogo = resolveSonyLogoFromJio(ch.name, jioList)
-                            ?: ch.logo?.takeIf { it.isNotBlank() }
-                            ?: getSonyChannelLogo(ch.name)
-                        ch.copy(
-                            category = "Sony",
-                            logo = mappedLogo,
-                            isJioTv = false
-                        )
-                    }
-
-                    val seenNormNames = mutableSetOf<String>()
                     val mergedChannels = mutableListOf<UnifiedChannel>()
 
-                    // 1. Primary Lovable Jio channels
-                    for (ch in jioChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        }
-                    }
-
-                    // 2. Manish worker channels (adds 800+ missing channels including Cartoon Network, Pogo, Disney, Nick, Sun TV)
-                    for (ch in manishChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        }
-                    }
-
-                    // 3. zio.m3u channels (adds any remaining missing channels with embedded ClearKeys)
-                    for (ch in zioChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        }
-                    }
-
-                    // 4. Sony LIV channels
-                    for (ch in mappedSonyChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        }
-                    }
-
-                    // 5. FanCode channels
-                    for (ch in fancodeChannels) {
-                        val norm = ch.name.lowercase().replace(Regex("[^a-z0-9]"), "")
-                        if (norm.isNotBlank() && seenNormNames.add(norm)) {
-                            mergedChannels.add(ch)
-                        } else if (norm.isBlank()) {
-                            mergedChannels.add(ch)
-                        }
-                    }
+                    // Separate sections: Sony LIV, FanCode, and Primary Jio channels (kept distinct)
+                    mergedChannels.addAll(sonyChannels)
+                    mergedChannels.addAll(fancodeChannels)
+                    mergedChannels.addAll(jioChannels)
 
                     mergedChannels
+                } else if (selectedCountryCode == "AF") {
+                    // AnyFilm TV (1,088+ Global Channels: Sports, beIN, Movies, Kids, etc.)
+                    val urls = listOf(
+                        "https://tv-api.isplay.my.id/api/v1/playlist.m3u",
+                        "https://raw.githubusercontent.com/dhasap/dhanytv/main/dhanytv.m3u"
+                    )
+                    var channelsList = emptyList<UnifiedChannel>()
+                    for (u in urls) {
+                        try {
+                            val req = Request.Builder()
+                                .url(u)
+                                .header("User-Agent", "Mozilla/5.0")
+                                .build()
+                            val resp = liveHttpClient.newCall(req).execute()
+                            if (resp.isSuccessful) {
+                                val body = resp.body?.string().orEmpty()
+                                val parsed = parseAnyFilmTvM3u(body)
+                                if (parsed.isNotEmpty()) {
+                                    channelsList = parsed
+                                    break
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    channelsList
                 } else {
                     // M3U stream catalog from iptv-org
                     val countryParam = selectedCountryCode.lowercase()
@@ -549,9 +621,18 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                     parseM3uChannels(m3uContent).distinctBy { it.id to it.name }
                 }
             }
-            channels = fetchedChannels
+            if (fetchedChannels.isNotEmpty()) {
+                channels = fetchedChannels
+                cachedChannelsByCountry[selectedCountryCode] = fetchedChannels
+                channelsMemoryFetchTime[selectedCountryCode] = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    saveChannelsToDisk(context, selectedCountryCode, fetchedChannels)
+                }
+            }
         } catch (e: Exception) {
-            errorMessage = e.localizedMessage ?: "Failed to load channels"
+            if (channels.isEmpty()) {
+                errorMessage = e.localizedMessage ?: "Failed to load channels"
+            }
         } finally {
             isLoading = false
         }
@@ -591,15 +672,6 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
             }
             val matchesSearch = searchQuery.isBlank() || ch.name.contains(searchQuery, ignoreCase = true)
             matchesCategory && matchesSearch
-        }
-    }
-
-    // Group filtered channels by category for "All" view
-    val groupedChannels = remember(filteredChannels, selectedCategory) {
-        if (selectedCategory == "All") {
-            filteredChannels.groupBy { it.category }
-        } else {
-            emptyMap()
         }
     }
 
@@ -652,21 +724,37 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Public,
-                        contentDescription = "Country",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = selectedCountryFlag, fontSize = 14.sp)
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = if (selectedCountryCode == "IN_GEO") "IN (GEO)" else selectedCountryCode,
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (selectedCountryCode == "AF") {
+                        AsyncImage(
+                            model = appIcon ?: com.example.R.mipmap.ic_launcher_fg,
+                            contentDescription = "AnyFilm TV",
+                            modifier = Modifier.size(16.dp).clip(CircleShape),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "AF",
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Public,
+                            contentDescription = "Country",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = selectedCountryFlag, fontSize = 14.sp)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (selectedCountryCode == "IN_GEO") "IN (GEO)" else selectedCountryCode,
+                            color = TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -763,56 +851,8 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         Text("No channels found", color = TextSecondary, fontSize = 15.sp)
                     }
                 }
-            } else if (selectedCategory == "All" && searchQuery.isBlank()) {
-                // Grouped by Category View (Matching Screenshot 1)
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 80.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    groupedChannels.forEach { (catName, catChannels) ->
-                        item(key = catName) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = catName,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary,
-                                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-                                )
-
-                                // 3-column channel cards grid
-                                val rows = catChannels.chunked(3)
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    rows.forEach { rowItems ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            rowItems.forEach { channel ->
-                                                Box(modifier = Modifier.weight(1f)) {
-                                                    ChannelItemCard(
-                                                        channel = channel,
-                                                        onClick = {
-                                                            viewModel?.isLiveTvPlaying = true
-                                                            activePlayingChannel = channel
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                            // Fill remaining slots in row if less than 3
-                                            for (i in 0 until (3 - rowItems.size)) {
-                                                Spacer(modifier = Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             } else {
-                // Flat Grid when filtered by specific category or search query
+                // Unified 3-column Grid for all channels (no category headers)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
@@ -846,6 +886,7 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         .putString("selected_country_code", country.code)
                         .putString("selected_country_name", country.name)
                         .putString("selected_country_flag", country.flag ?: "🌐")
+                        .putBoolean("livetv_user_manually_set", true)
                         .apply()
                     showCountryDialog = false
                 }
@@ -874,6 +915,74 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
     }
 }
 
+private fun parseJioM3uChannels(content: String): List<UnifiedChannel> {
+    val channels = mutableListOf<UnifiedChannel>()
+    val lines = content.lines()
+    var currentName = ""
+    var currentId = ""
+    var currentLogo: String? = null
+    var currentGroup = "General"
+    var currentKey: String? = null
+    var currentCookie: String? = null
+
+    val logoRegex = Regex("""tvg-logo="([^"]*)"""")
+    val groupRegex = Regex("""group-title="([^"]*)"""")
+    val idRegex = Regex("""tvg-id="([^"]*)"""")
+
+    for (line in lines) {
+        val trimmed = line.trim()
+        if (trimmed.startsWith("#EXTINF:")) {
+            currentId = idRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: ""
+            currentLogo = logoRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()?.ifBlank { null }
+            val rawGroup = groupRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: ""
+            currentGroup = rawGroup.split(";").firstOrNull()?.trim()?.ifBlank { "General" } ?: "General"
+            val commaIdx = trimmed.lastIndexOf(',')
+            currentName = if (commaIdx != -1) trimmed.substring(commaIdx + 1).trim() else "Live Channel"
+            currentKey = null
+            currentCookie = null
+        } else if (trimmed.startsWith("#KODIPROP:inputstream.adaptive.license_key=")) {
+            currentKey = trimmed.substringAfter("=").trim()
+        } else if (trimmed.contains("__hdnea__=")) {
+            currentCookie = trimmed.substringAfter("__hdnea__=").substringBefore("\"").substringBefore("}").substringBefore(";").trim()
+        } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            if (currentName.isNotEmpty()) {
+                val isKids = currentName.contains("cartoon", ignoreCase = true) ||
+                        currentName.contains("pogo", ignoreCase = true) ||
+                        currentName.contains("hungama", ignoreCase = true) ||
+                        currentName.contains("disney", ignoreCase = true) ||
+                        currentName.contains("nick", ignoreCase = true) ||
+                        currentName.contains("sonic", ignoreCase = true) ||
+                        currentName.contains("animax", ignoreCase = true) ||
+                        currentName.contains("power kids", ignoreCase = true) ||
+                        currentName.contains("gubbare", ignoreCase = true) ||
+                        currentGroup.contains("kid", ignoreCase = true)
+                val cleanGroup = if (isKids) "Kids" else currentGroup
+
+                channels.add(
+                    UnifiedChannel(
+                        id = currentId.ifBlank { "jio-${currentName.lowercase().replace(Regex("[^a-z0-9]"), "-")}" },
+                        name = currentName,
+                        logo = currentLogo ?: "https://jiotv.catchup.cdn.jio.com/dare_images/images/${currentName.replace(" ", "")}.png",
+                        category = cleanGroup,
+                        streamUrl = trimmed,
+                        isJioTv = true,
+                        directKeyId = currentKey,
+                        directCookie = currentCookie,
+                        isDirectWorker = true
+                    )
+                )
+            }
+            currentName = ""
+            currentId = ""
+            currentLogo = null
+            currentGroup = "General"
+            currentKey = null
+            currentCookie = null
+        }
+    }
+    return channels.distinctBy { it.id to it.name }
+}
+
 /**
  * Fast M3U Parser for IPTV-org playlists
  */
@@ -898,13 +1007,23 @@ private fun parseM3uChannels(content: String): List<UnifiedChannel> {
             currentName = if (commaIdx != -1) trimmed.substring(commaIdx + 1).trim() else "Live Channel"
         } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             if (currentName.isNotEmpty()) {
+                var streamUrl = trimmed
+                if (streamUrl.contains("cid=") && (streamUrl.contains("jp-primehome") || streamUrl.contains(":8000"))) {
+                    val cid = Regex("""cid=([a-zA-Z0-9_-]+)""").find(streamUrl)?.groupValues?.getOrNull(1)
+                    if (!cid.isNullOrBlank()) {
+                        streamUrl = "http://103.255.250.188:5002/$cid.m3u8?channel=zhongying&gid=$cid&token=guoziyun"
+                    }
+                } else if (streamUrl.startsWith("https://cdns.jp-primehome.com:8000")) {
+                    streamUrl = streamUrl.replace("https://", "http://")
+                }
+
                 channels.add(
                     UnifiedChannel(
-                        id = trimmed,
+                        id = streamUrl,
                         name = currentName,
                         logo = currentLogo,
                         category = currentGroup,
-                        streamUrl = trimmed,
+                        streamUrl = streamUrl,
                         isJioTv = false
                     )
                 )
@@ -1013,15 +1132,13 @@ fun ChannelItemCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (!channel.logo.isNullOrBlank()) {
-                    AsyncImage(
-                        model = channel.logo,
+                    ChannelLogoImage(
+                        logoUrl = channel.logo,
                         contentDescription = channel.name,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(4.dp),
-                        contentScale = ContentScale.Fit,
-                        placeholder = androidx.compose.ui.graphics.painter.ColorPainter(Color(0xFF1E1E22)),
-                        error = androidx.compose.ui.graphics.painter.ColorPainter(Color(0xFF1E1E22))
+                        contentScale = ContentScale.Fit
                     )
                 } else {
                     Icon(
@@ -1059,6 +1176,14 @@ fun SelectCountryDialog(
     onDismiss: () -> Unit,
     onSelectCountry: (CountryItem) -> Unit
 ) {
+    val context = LocalContext.current
+    val appIcon = remember(context) {
+        try {
+            context.packageManager.getApplicationIcon(context.packageName)
+        } catch (_: Exception) {
+            null
+        }
+    }
     var countries by remember { mutableStateOf<List<CountryItem>>(cachedCountries ?: emptyList()) }
     var isLoading by remember { mutableStateOf(countries.isEmpty()) }
     var countrySearch by remember { mutableStateOf("") }
@@ -1075,18 +1200,21 @@ fun SelectCountryDialog(
                     val rawList = adapter.fromJson(body) ?: emptyList()
 
                     // Build list with exact requested names:
-                    // 'India' for in.m3u, and 'India Geo-Locked' for Jio TV
+                    // 'AnyFilm TV' for ISTV 1088+ catalog, 'India' for in.m3u, and 'India Geo-Locked' for Jio TV
                     val result = mutableListOf<CountryItem>()
+                    result.add(CountryItem(name = "AnyFilm TV", code = "AF", flag = "🎬"))
                     rawList.forEach { c ->
                         if (c.code.equals("IN", ignoreCase = true)) {
                             result.add(CountryItem(name = "India", code = "IN", flag = "🇮🇳"))
                             result.add(CountryItem(name = "India Geo-Locked", code = "IN_GEO", flag = "🇮🇳"))
-                        } else {
+                        } else if (!c.code.equals("AF", ignoreCase = true)) {
                             result.add(c)
                         }
                     }
-                    // Sort alphabetically by country name
-                    result.sortedBy { it.name }
+                    // Sort other countries alphabetically, keeping AnyFilm TV pinned at the top
+                    val anyFilmItem = result.first { it.code == "AF" }
+                    val othersSorted = result.filter { it.code != "AF" }.sortedBy { it.name }
+                    listOf(anyFilmItem) + othersSorted
                 }
                 cachedCountries = list
                 countries = list
@@ -1174,10 +1302,19 @@ fun SelectCountryDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(
-                                        text = country.flag ?: "🌐",
-                                        fontSize = 20.sp
-                                    )
+                                    if (country.code == "AF") {
+                                        AsyncImage(
+                                            model = appIcon ?: com.example.R.mipmap.ic_launcher_fg,
+                                            contentDescription = "AnyFilm TV",
+                                            modifier = Modifier.size(24.dp).clip(CircleShape),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Text(
+                                            text = country.flag ?: "🌐",
+                                            fontSize = 20.sp
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
                                         text = country.name,
@@ -1481,8 +1618,8 @@ fun UnifiedLiveTvPlayerDialog(
                     var primaryApiSucceeded = false
                     var primaryApiError: Exception? = null
 
-                    // Branch A: Direct Worker channel (e.g. Sun TV network, ETV, TNT Sports from Manish Worker)
-                    if (channel.isDirectWorker && channel.streamUrl.isNotBlank() && attemptCount < 2) {
+                    // Branch A: Direct Worker / M3U channel (Has direct streamUrl, ClearKey & token embedded)
+                    if (channel.isDirectWorker && channel.streamUrl.isNotBlank()) {
                         url = channel.streamUrl
 
                         // Parse DRM ClearKey(s)
@@ -1515,30 +1652,26 @@ fun UnifiedLiveTvPlayerDialog(
                         }
 
                         // Extract token or borrow active token for Jio CDN streams
-                        var token = if (url.contains("__hdnea__")) {
+                        var token = if (url.contains("__hdnea__=")) {
                             url.substringAfter("__hdnea__=").substringBefore("&")
-                        } else if (!channel.directCookie.isNullOrBlank() && channel.directCookie.contains("__hdnea__=") && !channel.directCookie.contains("error code")) {
-                            channel.directCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
+                        } else if (!channel.directCookie.isNullOrBlank() && !channel.directCookie.contains("error code")) {
+                            if (channel.directCookie.contains("__hdnea__=")) {
+                                channel.directCookie.substringAfter("__hdnea__=").substringBefore(";").trim()
+                            } else {
+                                channel.directCookie.substringBefore(";").trim()
+                            }
                         } else ""
 
                         if (token.isBlank() && (url.contains("jio.com") || url.contains("bpk-tv"))) {
-                            val (zioById, _) = fetchZioChannels()
-                            val liveZioToken = zioById.values.firstNotNullOfOrNull { it.token?.takeIf { t -> t.isNotBlank() } }
-                            if (!liveZioToken.isNullOrBlank()) {
-                                token = liveZioToken
+                            val liveDynToken = getActiveDynamicJioCookie()
+                            if (!liveDynToken.isNullOrBlank()) {
+                                token = liveDynToken
                             } else {
-                                try {
-                                    val cReq = Request.Builder().url("https://allinonereborn2.online/jstrweb2/cookies.json").build()
-                                    val cResp = liveHttpClient.newCall(cReq).execute()
-                                    val cBody = cResp.body?.string() ?: ""
-                                    val listType = Types.newParameterizedType(List::class.java, Map::class.java)
-                                    val mapAdapter = moshi.adapter<List<Map<String, Any>>>(listType)
-                                    val cookieList = mapAdapter.fromJson(cBody)
-                                    val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
-                                    if (!fullCookie.isNullOrBlank()) {
-                                        token = fullCookie.substringAfter("__hdnea__=").trim()
-                                    }
-                                } catch (_: Exception) {}
+                                val (zioById, _) = fetchZioChannels()
+                                val liveZioToken = zioById.values.firstNotNullOfOrNull { it.token?.takeIf { t -> t.isNotBlank() } }
+                                if (!liveZioToken.isNullOrBlank()) {
+                                    token = liveZioToken
+                                }
                             }
                         }
 
@@ -1550,98 +1683,7 @@ fun UnifiedLiveTvPlayerDialog(
                         primaryApiSucceeded = true
                     }
 
-                    // Branch B: Standard Jio channel
-                    // 1st PRIORITY: Lovable API (if attemptCount == 1 and not already resolved)
-                    if (!primaryApiSucceeded && attemptCount < 2) {
-                        for (apiAttempt in 1..2) {
-                            try {
-                                val req = Request.Builder()
-                                    .url("https://livetgtv.lovable.app/api/public/channels/${channel.id}")
-                                    .build()
-                                val resp = liveHttpClient.newCall(req).execute()
-                                val body = resp.body?.string() ?: throw Exception("Empty channel response")
-                                val adapter = moshi.adapter(LiveChannelDetailsResponse::class.java)
-                                val details = adapter.fromJson(body) ?: throw Exception("Failed to parse channel info")
-
-                                val sourceUrl = details.sources?.firstOrNull() ?: throw Exception("No stream source available")
-                                url = sourceUrl
-
-                                // Extract token or fetch live cookie if __hdnea__ missing to prevent HTTP 403
-                                var token = if (url.contains("__hdnea__")) {
-                                    url.substringAfter("__hdnea__=").substringBefore("&")
-                                } else ""
-
-                                if (token.isBlank() && (url.contains("jio.com") || url.contains("bpk-tv"))) {
-                                    try {
-                                        val cReq = Request.Builder().url("https://allinonereborn2.online/jstrweb2/cookies.json").build()
-                                        val cResp = liveHttpClient.newCall(cReq).execute()
-                                        val cBody = cResp.body?.string() ?: ""
-                                        val listType = Types.newParameterizedType(List::class.java, Map::class.java)
-                                        val mapAdapter = moshi.adapter<List<Map<String, Any>>>(listType)
-                                        val cookieList = mapAdapter.fromJson(cBody)
-                                        val fullCookie = cookieList?.firstNotNullOfOrNull { it["cookie"] as? String }
-                                        if (!fullCookie.isNullOrBlank()) {
-                                            token = fullCookie.substringAfter("__hdnea__=").trim()
-                                            val sep = if (url.contains("?")) "&" else "?"
-                                            url = "$url${sep}__hdnea__=$token"
-                                        }
-                                    } catch (_: Exception) {}
-                                }
-
-                                // 1. Primary API clearKeys map (format: {"keyId": "key"})
-                                details.drm?.clearKeys?.forEach { (kid, k) ->
-                                    if (kid.isNotBlank() && k.isNotBlank()) {
-                                        keysMap[kid] = k
-                                    }
-                                }
-
-                                // 2. Primary API keyId & key fields
-                                if (keysMap.isEmpty()) {
-                                    val kId = details.drm?.keyId
-                                    val k = details.drm?.key
-                                    if (!kId.isNullOrBlank() && !k.isNullOrBlank()) {
-                                        keysMap[kId] = k
-                                    }
-                                }
-
-                                // 3. Fallback ClearKey database lookup (jstr4web.json)
-                                if (keysMap.isEmpty()) {
-                                    if (fallbackKeysCache == null) {
-                                        try {
-                                            val fReq = Request.Builder().url("https://jjtvxweb.pages.dev/jstr4web.json").build()
-                                            val fResp = liveHttpClient.newCall(fReq).execute()
-                                            val fBody = fResp.body?.string() ?: ""
-                                            val listType = Types.newParameterizedType(List::class.java, FallbackChannelKey::class.java)
-                                            val fAdapter = moshi.adapter<List<FallbackChannelKey>>(listType)
-                                            fallbackKeysCache = fAdapter.fromJson(fBody)
-                                        } catch (_: Exception) {}
-                                    }
-
-                                    val match = fallbackKeysCache?.find { it.id == channel.id }
-                                    if (match != null) {
-                                        if (!match.keyId.isNullOrBlank() && !match.key.isNullOrBlank()) {
-                                            keysMap[match.keyId] = match.key
-                                        }
-                                        match.keys?.forEach { pair ->
-                                            if (!pair.keyId.isNullOrBlank() && !pair.key.isNullOrBlank()) {
-                                                keysMap[pair.keyId] = pair.key
-                                            }
-                                        }
-                                    }
-                                }
-
-                                primaryApiSucceeded = true
-                                break
-                            } catch (e: Exception) {
-                                primaryApiError = e
-                                if (apiAttempt == 1) {
-                                    kotlinx.coroutines.delay(1200)
-                                }
-                            }
-                        }
-                    }
-
-                    // 2nd PRIORITY (Fallback): Manish Worker API
+                    // Secondary fallback 1: Manish Worker API (if direct streamUrl was empty or failed)
                     if (!primaryApiSucceeded || url == null) {
                         try {
                             val (_, mById, mByName) = fetchManishWorkerChannels()
@@ -1664,17 +1706,26 @@ fun UnifiedLiveTvPlayerDialog(
                                     keysMap[mKeyId] = mKey
                                 }
 
-                                var token = if (mUrl.contains("__hdnea__")) {
+                                var token = if (mUrl.contains("__hdnea__=")) {
                                     mUrl.substringAfter("__hdnea__=").substringBefore("&")
-                                } else if (!matchedManish.cookie.isNullOrBlank() && matchedManish.cookie.contains("__hdnea__=") && !matchedManish.cookie.contains("error code")) {
-                                    matchedManish.cookie.substringAfter("__hdnea__=").substringBefore(";").trim()
+                                } else if (!matchedManish.cookie.isNullOrBlank() && !matchedManish.cookie.contains("error code")) {
+                                    if (matchedManish.cookie.contains("__hdnea__=")) {
+                                        matchedManish.cookie.substringAfter("__hdnea__=").substringBefore(";").trim()
+                                    } else {
+                                        matchedManish.cookie.substringBefore(";").trim()
+                                    }
                                 } else ""
 
                                 if (token.isBlank() && (mUrl.contains("jio.com") || mUrl.contains("bpk-tv"))) {
-                                    val (zioById, _) = fetchZioChannels()
-                                    val liveZioToken = zioById.values.firstNotNullOfOrNull { it.token?.takeIf { t -> t.isNotBlank() } }
-                                    if (!liveZioToken.isNullOrBlank()) {
-                                        token = liveZioToken
+                                    val liveDynToken = getActiveDynamicJioCookie()
+                                    if (!liveDynToken.isNullOrBlank()) {
+                                        token = liveDynToken
+                                    } else {
+                                        val (zioById, _) = fetchZioChannels()
+                                        val liveZioToken = zioById.values.firstNotNullOfOrNull { it.token?.takeIf { t -> t.isNotBlank() } }
+                                        if (!liveZioToken.isNullOrBlank()) {
+                                            token = liveZioToken
+                                        }
                                     }
                                 }
 
@@ -1689,7 +1740,7 @@ fun UnifiedLiveTvPlayerDialog(
                         } catch (_: Exception) {}
                     }
 
-                    // 3rd PRIORITY (Final Fallback): zio.m3u
+                    // Secondary fallback 2: zio.m3u
                     if (!primaryApiSucceeded || url == null) {
                         val (zioById, zioByName) = fetchZioChannels()
                         val normName = channel.name.lowercase().replace(Regex("[^a-z0-9]"), "")
@@ -1712,7 +1763,14 @@ fun UnifiedLiveTvPlayerDialog(
 
                     Pair(url, keysMap)
                 } else {
-                    Pair(channel.streamUrl, emptyMap())
+                    val kMap = mutableMapOf<String, String>()
+                    if (!channel.directKeyId.isNullOrBlank()) {
+                        val parts = channel.directKeyId.split(":")
+                        if (parts.size >= 2) {
+                            kMap[parts[0].trim()] = parts[1].trim()
+                        }
+                    }
+                    Pair(channel.streamUrl, kMap)
                 }
             }
         } catch (e: Exception) {
@@ -1735,9 +1793,16 @@ fun UnifiedLiveTvPlayerDialog(
         val (resolvedUrl, resolvedKeysMap) = resolvedData
 
         try {
-            // Clean HTTP DataSource with standard User-Agent (matching mpv/browser, 25s timeout)
+            // HTTP DataSource with targeted User-Agent
+            val isJioCdn = resolvedUrl.contains("jio.com") || resolvedUrl.contains("bpk-tv")
+            val defaultUa = if (isJioCdn) {
+                "PlayTV/7.1.5 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7"
+            } else {
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+            }
+
             val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                .setUserAgent(defaultUa)
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(25000)
                 .setReadTimeoutMs(25000)
@@ -1746,7 +1811,17 @@ fun UnifiedLiveTvPlayerDialog(
                 resolvedUrl.substringAfter("__hdnea__=").substringBefore("&")
             } else null
 
-            if (resolvedUrl.contains("slivcdn.com") || channel.category.equals("Sony", ignoreCase = true)) {
+            if (channel.headers != null && channel.headers.isNotEmpty()) {
+                val h = channel.headers.toMutableMap()
+                val ua = h.remove("User-Agent") ?: h.remove("user-agent")
+                if (!ua.isNullOrBlank()) {
+                    httpDataSourceFactory.setUserAgent(ua)
+                }
+                if (!token.isNullOrBlank()) {
+                    h["Cookie"] = "__hdnea__=$token"
+                }
+                httpDataSourceFactory.setDefaultRequestProperties(h)
+            } else if (resolvedUrl.contains("slivcdn.com") || channel.category.equals("Sony", ignoreCase = true)) {
                 val defaultHeaders = mutableMapOf(
                     "Referer" to "https://www.sonyliv.com/",
                     "Origin" to "https://www.sonyliv.com",
@@ -2015,8 +2090,8 @@ fun UnifiedLiveTvPlayerDialog(
                                 Spacer(modifier = Modifier.width(10.dp))
 
                                 if (!channel.logo.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = channel.logo,
+                                    ChannelLogoImage(
+                                        logoUrl = channel.logo,
                                         contentDescription = channel.name,
                                         modifier = Modifier
                                             .size(32.dp)
@@ -2314,8 +2389,8 @@ fun UnifiedLiveTvPlayerDialog(
                                                     verticalArrangement = Arrangement.Center
                                                 ) {
                                                     if (!ch.logo.isNullOrBlank()) {
-                                                        AsyncImage(
-                                                            model = ch.logo,
+                                                        ChannelLogoImage(
+                                                            logoUrl = ch.logo,
                                                             contentDescription = ch.name,
                                                             modifier = Modifier.size(26.dp),
                                                             contentScale = ContentScale.Fit
@@ -2524,3 +2599,92 @@ fun UnifiedLiveTvPlayerDialog(
             }
         }
     }
+
+/**
+ * M3U Parser for AnyFilm TV (1,088+ Global Channels) supporting ClearKey DRM, Pipe Headers, and EXTVLCOPT
+ */
+private fun parseAnyFilmTvM3u(content: String): List<UnifiedChannel> {
+    val channels = mutableListOf<UnifiedChannel>()
+    val lines = content.lines()
+    var currentName = ""
+    var currentId = ""
+    var currentLogo: String? = null
+    var currentGroup = "General"
+    var currentKey: String? = null
+    val currentHeaders = mutableMapOf<String, String>()
+
+    val logoRegex = Regex("""tvg-logo="([^"]*)"""")
+    val groupRegex = Regex("""group-title="([^"]*)"""")
+    val idRegex = Regex("""tvg-id="([^"]*)"""")
+
+    for (line in lines) {
+        val trimmed = line.trim()
+        if (trimmed.startsWith("#EXTINF:")) {
+            currentId = idRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: ""
+            currentLogo = logoRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()?.ifBlank { null }
+            val rawGroup = groupRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: ""
+            currentGroup = rawGroup.split(";").firstOrNull()?.trim()?.ifBlank { "General" } ?: "General"
+            val commaIdx = trimmed.lastIndexOf(',')
+            currentName = if (commaIdx != -1) trimmed.substring(commaIdx + 1).trim() else "Live Channel"
+            // Note: Do not clear currentKey or currentHeaders here as #KODIPROP and #EXTVLCOPT can precede #EXTINF
+        } else if (trimmed.startsWith("#KODIPROP:inputstream.adaptive.license_key=")) {
+            currentKey = trimmed.substringAfter("=").trim()
+        } else if (trimmed.startsWith("#EXTVLCOPT:")) {
+            val opt = trimmed.substringAfter("#EXTVLCOPT:")
+            val eqIdx = opt.indexOf('=')
+            if (eqIdx > 0) {
+                val k = opt.substring(0, eqIdx).trim().lowercase()
+                val v = opt.substring(eqIdx + 1).trim()
+                when (k) {
+                    "http-user-agent" -> currentHeaders["User-Agent"] = v
+                    "http-referrer", "http-referer" -> currentHeaders["Referer"] = v
+                    "http-origin" -> currentHeaders["Origin"] = v
+                    else -> currentHeaders[k] = v
+                }
+            }
+        } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            if (currentName.isNotEmpty()) {
+                val parts = trimmed.split("|")
+                var streamUrl = parts[0].trim()
+                if (parts.size > 1) {
+                    parts[1].split("&").forEach { kv ->
+                        val eq = kv.indexOf('=')
+                        if (eq > 0) {
+                            currentHeaders[kv.substring(0, eq).trim()] = kv.substring(eq + 1).trim()
+                        }
+                    }
+                }
+
+                // Rewrite Japanese TV relay URLs (jp-primehome :8000) to live active streaming edge
+                if (streamUrl.contains("cid=") && (streamUrl.contains("jp-primehome") || streamUrl.contains(":8000"))) {
+                    val cid = Regex("""cid=([a-zA-Z0-9_-]+)""").find(streamUrl)?.groupValues?.getOrNull(1)
+                    if (!cid.isNullOrBlank()) {
+                        streamUrl = "http://103.255.250.188:5002/$cid.m3u8?channel=zhongying&gid=$cid&token=guoziyun"
+                    }
+                } else if (streamUrl.startsWith("https://cdns.jp-primehome.com:8000")) {
+                    streamUrl = streamUrl.replace("https://", "http://")
+                }
+
+                channels.add(
+                    UnifiedChannel(
+                        id = if (currentId.isNotBlank()) "af-$currentId" else "af-${currentName.lowercase().replace(Regex("[^a-z0-9]"), "-")}",
+                        name = currentName,
+                        logo = currentLogo,
+                        category = currentGroup,
+                        streamUrl = streamUrl,
+                        isJioTv = false,
+                        directKeyId = currentKey,
+                        headers = if (currentHeaders.isNotEmpty()) currentHeaders.toMap() else null
+                    )
+                )
+            }
+            currentName = ""
+            currentId = ""
+            currentLogo = null
+            currentGroup = "General"
+            currentKey = null
+            currentHeaders.clear()
+        }
+    }
+    return channels.distinctBy { it.id to it.name }
+}

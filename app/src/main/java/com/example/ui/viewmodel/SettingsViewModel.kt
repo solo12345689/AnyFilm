@@ -16,7 +16,7 @@ class SettingsViewModel(
     private val prefs = PreferencesManager(application)
 
     private val defaultCategories = listOf(
-        Pair(2, "Home"),
+        Pair(0, "Home"),
         Pair(8, "Anime"),
         Pair(18, "Asian"),
         Pair(19, "Western"),
@@ -44,6 +44,14 @@ class SettingsViewModel(
         internal set
 
     init {
+        if (prefs.localIso.lowercase() in listOf("ca", "uk", "gb")) {
+            prefs.localIso = "au"
+            prefs.spCode = "50501"
+            prefs.localCountry = "Australia"
+            prefs.countryCode = "61"
+            customCountryIso = "au"
+            customMcc = "50501"
+        }
         loadActiveCategories()
     }
 

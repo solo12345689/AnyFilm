@@ -29,12 +29,23 @@ val availableMovieBoxCategories = listOf(
     3 to "Education",
     4 to "Music",
     9 to "18+",
+    10 to "MangoTV",
     19 to "Western TV Series",
     23 to "Kids Movies",
     28 to "Nollywood",
+    32 to "Cricket",
+    33 to "Football",
     37 to "Combat",
     38 to "Cooking",
-    40 to "Courses"
+    40 to "Courses",
+    14 to "Tagalog",
+    15 to "Hindi",
+    20 to "Indian",
+    21 to "Turkish",
+    22 to "Bangla",
+    26 to "Arabic",
+    29 to "Indonesia",
+    34 to "French"
 )
 
 val availableCastleCategories = listOf(
