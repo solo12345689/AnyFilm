@@ -21,6 +21,19 @@
 
 ---
 
+## 📱 Screenshots
+
+<p align="center">
+  <img src="assets/screenshots/home-screen.png" alt="Home Screen" width="28%" />
+  <img src="assets/screenshots/search-screen.png" alt="Search Screen" width="28%" />
+  <img src="assets/screenshots/livetv-screen.png" alt="Live TV Screen" width="28%" />
+</p>
+<p align="center">
+  <img src="assets/screenshots/player-screen.png" alt="Video Player Screen" width="80%" />
+</p>
+
+---
+
 ## 🌟 Key Features
 
 ### 🎬 Multi-Source Provider Ecosystem
@@ -73,6 +86,52 @@
 1. Download the latest release APK from the [Releases](https://github.com/solo12345689/AnyFilm/releases) page.
 2. Enable *"Install from unknown sources"* in your Android device settings if prompted.
 3. Open the app and enjoy!
+
+---
+
+## 🔨 Build from Source (Generate APK)
+
+### Prerequisites
+* **JDK 11+** (or Android Studio's bundled JBR)
+* **Android SDK** (API 36)
+
+### 1. Clone the Repository
+```bash
+git clone https://github.com/solo12345689/AnyFilm-source.git
+cd AnyFilm-source
+```
+
+### 2. Generate Debug APK
+* **Windows (PowerShell / CMD):**
+  ```powershell
+  .\gradlew.bat assembleDebug
+  ```
+* **macOS / Linux:**
+  ```bash
+  ./gradlew assembleDebug
+  ```
+The generated APK will be at:
+`app/build/outputs/apk/debug/app-debug.apk`
+
+### 3. Generate Release APK
+1. Create a `key.properties` file in the root directory with your keystore details:
+   ```properties
+   storeFile=release-key.jks
+   storePassword=YOUR_STORE_PASSWORD
+   keyAlias=YOUR_KEY_ALIAS
+   keyPassword=YOUR_KEY_PASSWORD
+   ```
+2. Run the release build:
+   * **Windows:**
+     ```powershell
+     .\gradlew.bat assembleRelease
+     ```
+   * **macOS / Linux:**
+     ```bash
+     ./gradlew assembleRelease
+     ```
+The signed release APK will be at:
+`app/build/outputs/apk/release/app-release.apk`
 
 ---
 
