@@ -18,8 +18,8 @@ android {
     applicationId = "com.anyfilm.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 12
-    versionName = "4.7"
+    versionCode = 13
+    versionName = "4.8"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")
@@ -113,6 +113,7 @@ dependencies {
   implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.10.0")
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   debugImplementation(libs.androidx.compose.ui.tooling)
@@ -122,6 +123,7 @@ dependencies {
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.exoplayer.hls)
+  implementation(libs.androidx.work.runtime.ktx)
   implementation("com.google.android.gms:play-services-cast-framework:21.4.0")
   implementation("androidx.mediarouter:mediarouter:1.7.0")
 }

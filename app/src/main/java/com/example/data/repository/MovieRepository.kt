@@ -9,6 +9,7 @@ import com.example.data.network.AniFamRetrofitClient
 import com.example.data.network.CastleNetworkClient
 import com.example.data.network.GetListRequest
 import com.example.data.network.MovieBoxApi
+import com.example.data.network.MxPlayerNetworkClient
 import com.example.data.preferences.PreferencesManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -51,8 +52,10 @@ class MovieRepository(
     }
 
     suspend fun deleteHistoryBySubject(subjectId: String) = withContext(Dispatchers.IO) {
-        val clean = subjectId.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_")
-        if (isCastle) {
+        val clean = subjectId.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_").removePrefix("mxplayer_")
+        if (isMxPlayer) {
+            dao.deleteHistoryBySubject(subjectId, "mxplayer_$clean", "mxplayer_$clean")
+        } else if (isCastle) {
             dao.deleteHistoryBySubject(subjectId, "castle_$clean", "castle_$clean")
         } else if (isAniFam) {
             dao.deleteHistoryBySubject(subjectId, "anifam_$clean", "anifam_$clean")
@@ -78,6 +81,9 @@ class MovieRepository(
 
     val isCastle: Boolean
         get() = prefs?.isCastle == true
+
+    val isMxPlayer: Boolean
+        get() = prefs?.isMxPlayer == true
 
     private val detailCache = ConcurrentHashMap<String, MovieSubject>()
     private val aniFamDetailCache = ConcurrentHashMap<Int, AniFamAnimeDetail>()
@@ -143,6 +149,7 @@ class MovieRepository(
 
     val providerCacheKey: String
         get() {
+            if (isMxPlayer) return "mxplayer"
             if (isCastle) return "castle"
             if (isAniFam) return "anifam"
             val iso = prefs?.localIso?.lowercase()?.ifEmpty { "in" } ?: "in"
@@ -261,7 +268,19 @@ class MovieRepository(
     suspend fun getTrending(page: Int = 1, pageSize: Int = 20): List<MovieSubject> = withContext(Dispatchers.IO) {
         val providerKey = providerCacheKey
         val cached = if (page == 1) getCachedTrending() else emptyList()
-        if (isCastle) {
+        if (isMxPlayer) {
+            try {
+                val homeSec = getCategorySections(0, 1)
+                val list = homeSec.firstOrNull()?.items ?: emptyList()
+                if (list.isNotEmpty()) {
+                    memoryTrendingCache[providerKey] = list
+                    if (page == 1) saveMoviesToDisk("trending_$providerKey", list)
+                }
+                if (list.isNotEmpty()) list else cached
+            } catch (e: Exception) {
+                cached.ifEmpty { memoryTrendingCache[providerKey] ?: emptyList() }
+            }
+        } else if (isCastle) {
             try {
                 val homeSec = getCategorySections(0, 1)
                 val bannerSec = homeSec.firstOrNull { it.type == "BANNER" }
@@ -337,7 +356,13 @@ class MovieRepository(
     }
 
     suspend fun getDetailRec(subjectId: String): List<MovieSubject> = withContext(Dispatchers.IO) {
-        if (isCastle) {
+        if (isMxPlayer || isMxPlayerSubject(subjectId)) {
+            try {
+                MxPlayerNetworkClient.getRecommendations(subjectId)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else if (isCastle) {
             try {
                 CastleNetworkClient.getRecommendations(subjectId)
             } catch (e: Exception) {
@@ -372,7 +397,18 @@ class MovieRepository(
         val providerKey = providerCacheKey
         val cacheKey = "${providerKey}_$categoryId"
         val cached = if (page == 1) getCachedCategorySections(categoryId) else (memorySectionsCache[cacheKey] ?: emptyList())
-        if (isCastle) {
+        if (isMxPlayer) {
+            try {
+                val sections = MxPlayerNetworkClient.getHomeSections()
+                if (sections.isNotEmpty()) {
+                    memorySectionsCache[cacheKey] = sections
+                    if (page == 1) saveSectionsToDisk(cacheKey, sections)
+                    sections
+                } else cached
+            } catch (e: Exception) {
+                cached
+            }
+        } else if (isCastle) {
             try {
                 val sections = CastleNetworkClient.getCategorySections(categoryId, page)
                 if (sections.isNotEmpty()) {
@@ -533,11 +569,15 @@ class MovieRepository(
     }
 
     private fun isCastleSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
     }
 
     private fun isAniFamSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+    }
+
+    private fun isMxPlayerSubject(subjectId: String): Boolean {
+        return subjectId.startsWith("mxplayer_") || (isMxPlayer && !subjectId.startsWith("castle_") && !subjectId.startsWith("anifam_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
     }
 
     private fun parseAniFamId(subjectId: String): Int? {
@@ -548,7 +588,14 @@ class MovieRepository(
         val cached = detailCache[subjectId]
         if (cached != null) return@withContext cached
 
-        if (isCastleSubject(subjectId)) {
+        if (isMxPlayerSubject(subjectId)) {
+            val res = MxPlayerNetworkClient.getDetail(subjectId)
+            if (res != null) {
+                detailCache[subjectId] = res
+                detailCache[res.id] = res
+            }
+            res
+        } else if (isCastleSubject(subjectId)) {
             val res = CastleNetworkClient.getDetail(subjectId)
             if (res != null) {
                 detailCache[subjectId] = res
@@ -646,7 +693,9 @@ class MovieRepository(
     }
 
     suspend fun getEpisodes(subjectId: String, season: Int): List<Episode> = withContext(Dispatchers.IO) {
-        if (isCastleSubject(subjectId)) {
+        if (isMxPlayerSubject(subjectId)) {
+            MxPlayerNetworkClient.getEpisodes(subjectId, season)
+        } else if (isCastleSubject(subjectId)) {
             CastleNetworkClient.getEpisodes(subjectId, season)
         } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext emptyList()
@@ -697,7 +746,9 @@ class MovieRepository(
         quality: String = "1080p",
         resourceId: String? = null
     ): PlayInfo = withContext(Dispatchers.IO) {
-        if (isCastleSubject(subjectId)) {
+        if (isMxPlayerSubject(subjectId)) {
+            MxPlayerNetworkClient.getPlayInfo(subjectId, episode, season)
+        } else if (isCastleSubject(subjectId)) {
             CastleNetworkClient.getPlayInfo(subjectId, episode, season, resourceId)
         } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext PlayInfo()
@@ -798,7 +849,13 @@ class MovieRepository(
     suspend fun search(query: String, page: Int = 1): List<MovieSubject> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
-        if (isCastle) {
+        if (isMxPlayer) {
+            try {
+                MxPlayerNetworkClient.search(cleanQuery)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        } else if (isCastle) {
             try {
                 CastleNetworkClient.search(cleanQuery, page)
             } catch (e: Exception) {

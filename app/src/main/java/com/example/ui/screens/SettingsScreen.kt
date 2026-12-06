@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.launch
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
@@ -44,6 +45,8 @@ fun SettingsScreen(
     onNavigateToManageCategories: () -> Unit = {}
 ) {
     var showLoginForm by remember { mutableStateOf(false) }
+    var showMxNoLoginDialog by remember { mutableStateOf(false) }
+    var showMxGeoWarningDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val history by viewModel.historyList.collectAsState()
     val favorites by viewModel.favoritesList.collectAsState()
@@ -100,6 +103,82 @@ fun SettingsScreen(
                         Toast.makeText(context, "Failed to load image: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
                 }
+            }
+
+            if (showMxGeoWarningDialog) {
+                AlertDialog(
+                    onDismissRequest = { showMxGeoWarningDialog = false },
+                    containerColor = ObsidianCard,
+                    title = {
+                        Text(
+                            text = "India Only Provider",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "MX Player is geo-restricted to India. If you are outside India, please connect to an Indian VPN to stream, or choose another provider.",
+                            color = TextSecondary,
+                            fontSize = 14.sp
+                        )
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showMxGeoWarningDialog = false }) {
+                            Text("Cancel", color = TextSecondary)
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                viewModel.markMxGeoWarningShown()
+                                showMxGeoWarningDialog = false
+                                if (viewModel.refreshPremiumUnlockStatus()) {
+                                    viewModel.switchProvider(com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER)
+                                } else {
+                                    viewModel.pendingProviderSwitch = com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER
+                                    viewModel.showSupportDialog = true
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
+                        ) {
+                            Text("Try Anyway", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
+
+            if (showMxNoLoginDialog) {
+                AlertDialog(
+                    onDismissRequest = { showMxNoLoginDialog = false },
+                    containerColor = ObsidianCard,
+                    title = {
+                        Text(
+                            text = "Not Supported",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_mx_cat_1),
+                            contentDescription = "Not Supported",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(240.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { showMxNoLoginDialog = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
+                        ) {
+                            Text("Got It", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
             }
 
             if (showEditNicknameDialog && viewModel.isLoggedIn) {
@@ -165,6 +244,8 @@ fun SettingsScreen(
                             if (viewModel.isLoggedIn) {
                                 editNickname = user?.nickname ?: ""
                                 showEditNicknameDialog = true
+                            } else if (viewModel.isMxPlayer) {
+                                showMxNoLoginDialog = true
                             } else {
                                 showLoginForm = true
                             }
@@ -187,6 +268,8 @@ fun SettingsScreen(
                                 .clickable {
                                     if (viewModel.isLoggedIn) {
                                         photoPickerLauncher.launch("image/*")
+                                    } else if (viewModel.isMxPlayer) {
+                                        showMxNoLoginDialog = true
                                     } else {
                                         showLoginForm = true
                                     }
@@ -250,7 +333,13 @@ fun SettingsScreen(
 
                         if (!viewModel.isLoggedIn) {
                             Button(
-                                onClick = { showLoginForm = true },
+                                onClick = {
+                                    if (viewModel.isMxPlayer) {
+                                        showMxNoLoginDialog = true
+                                    } else {
+                                        showLoginForm = true
+                                    }
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -495,6 +584,7 @@ fun SettingsScreen(
                                 Image(
                                     painter = painterResource(
                                         id = when {
+                                            viewModel.isMxPlayer -> R.drawable.ic_ott_mxplayer
                                             viewModel.isCastle -> R.drawable.ic_provider_castle
                                             viewModel.isAniFam -> R.drawable.ic_provider_anifam
                                             else -> R.drawable.ic_provider_moviebox
@@ -515,6 +605,7 @@ fun SettingsScreen(
                                     )
                                     Text(
                                         text = when {
+                                            viewModel.isMxPlayer -> "MX Player"
                                             viewModel.isCastle -> "Castle"
                                             viewModel.isAniFam -> "AniFam"
                                             else -> "MovieBox"
@@ -532,11 +623,13 @@ fun SettingsScreen(
                             )
                         }
 
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
+                        if (!viewModel.isMxPlayer) {
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.06f),
+                                thickness = 1.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
 
                         // Preferences: Watch Together (W2G) for AniFam, Location for MovieBox
                         if (viewModel.isAniFam) {
@@ -594,7 +687,7 @@ fun SettingsScreen(
                                 thickness = 1.dp,
                                 modifier = Modifier.padding(horizontal = 14.dp)
                             )
-                        } else if (!viewModel.isCastle) {
+                        } else if (viewModel.isMovieBox) {
                             // Location Selection Row (MovieBox only)
                             Row(
                                 modifier = Modifier
@@ -661,43 +754,45 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Manage Categories Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToManageCategories() }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!viewModel.isMxPlayer) {
+                            // Manage Categories Row
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateToManageCategories() }
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.List,
+                                        contentDescription = "Manage Categories",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "Manage Categories",
+                                            fontSize = 15.sp,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Add or remove Home Feed tabs",
+                                            fontSize = 12.sp,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
                                 Icon(
-                                    imageVector = Icons.Filled.List,
-                                    contentDescription = "Manage Categories",
-                                    tint = TextPrimary,
+                                    imageVector = Icons.Filled.ChevronRight,
+                                    contentDescription = "Navigate",
+                                    tint = TextSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Manage Categories",
-                                        fontSize = 15.sp,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Add or remove Home Feed tabs",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
-                                }
                             }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
 
 
@@ -856,6 +951,269 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
+                // Section Label: NETWORK
+                Text(
+                    text = "NETWORK",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary.copy(alpha = 0.8f),
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                )
+
+                val prefs = remember { com.example.data.preferences.PreferencesManager(context) }
+                var selectedDohId by remember { mutableStateOf(prefs.dohProvider) }
+                var customDohInput by remember { mutableStateOf(prefs.dohCustomUrl) }
+                var showDohDialog by remember { mutableStateOf(false) }
+
+                val currentDohOption = com.example.data.network.DohProviderOption.fromId(selectedDohId)
+                val currentDohLabel = if (currentDohOption == com.example.data.network.DohProviderOption.CUSTOM && customDohInput.isNotBlank()) {
+                    "Custom (${customDohInput.removePrefix("https://").substringBefore("/")})"
+                } else {
+                    currentDohOption.displayName
+                }
+
+                if (showDohDialog) {
+                    var tempSelectedId by remember { mutableStateOf(selectedDohId) }
+                    var tempCustomUrl by remember { mutableStateOf(customDohInput) }
+                    var isTestingDns by remember { mutableStateOf(false) }
+                    var dnsSpeedResults by remember { mutableStateOf<Map<String, Long?>>(emptyMap()) }
+                    val dnsScope = rememberCoroutineScope()
+                    val fastestDohId = remember(dnsSpeedResults) {
+                        dnsSpeedResults
+                            .filter { it.key != com.example.data.preferences.PreferencesManager.DOH_OFF && it.value != null }
+                            .minByOrNull { it.value!! }
+                            ?.key
+                    }
+
+                    AlertDialog(
+                        onDismissRequest = { showDohDialog = false },
+                        containerColor = ObsidianCard,
+                        shape = RoundedCornerShape(20.dp),
+                        title = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "DNS over HTTPS",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                )
+                                TextButton(
+                                    enabled = !isTestingDns,
+                                    onClick = {
+                                        isTestingDns = true
+                                        dnsScope.launch {
+                                            val results = com.example.data.network.AppDohDns.benchmarkProviders(tempCustomUrl)
+                                            dnsSpeedResults = results
+                                            val best = results
+                                                .filter { it.key != com.example.data.preferences.PreferencesManager.DOH_OFF && it.value != null }
+                                                .minByOrNull { it.value!! }
+                                                ?.key
+                                            if (best != null) {
+                                                tempSelectedId = best
+                                            }
+                                            isTestingDns = false
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    if (isTestingDns) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            color = CinematicRed,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Testing...", color = CinematicRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Speed,
+                                            contentDescription = "Test DNS Speed",
+                                            tint = CinematicRed,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Test Speed", color = CinematicRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        },
+                        text = {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Encrypts DNS queries for posters, metadata & streams.",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(bottom = 6.dp)
+                                )
+                                com.example.data.network.DohProviderOption.entries.forEach { option ->
+                                    val isSelected = tempSelectedId == option.id
+                                    val hasResult = dnsSpeedResults.containsKey(option.id)
+                                    val latencyMs = dnsSpeedResults[option.id]
+                                    val isFastest = fastestDohId == option.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isSelected) CinematicRed.copy(alpha = 0.14f) else Color.Transparent)
+                                            .clickable { tempSelectedId = option.id }
+                                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = { tempSelectedId = option.id },
+                                            colors = RadioButtonDefaults.colors(
+                                                selectedColor = CinematicRed,
+                                                unselectedColor = TextSecondary
+                                            )
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = option.displayName,
+                                                    color = TextPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                                if (isFastest) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "FASTEST",
+                                                        color = Color(0xFF4CAF50),
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .background(Color(0xFF4CAF50).copy(alpha = 0.16f), RoundedCornerShape(4.dp))
+                                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = option.subtitle,
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        if (hasResult && !(option == com.example.data.network.DohProviderOption.CUSTOM && tempCustomUrl.isBlank() && latencyMs == null)) {
+                                            val badgeColor = when {
+                                                latencyMs == null -> Color(0xFFEF5350)
+                                                latencyMs <= 80L -> Color(0xFF4CAF50)
+                                                latencyMs <= 180L -> Color(0xFFFFB74D)
+                                                else -> Color(0xFFEF5350)
+                                            }
+                                            val badgeText = if (latencyMs != null) "${latencyMs} ms" else "Failed"
+                                            Text(
+                                                text = badgeText,
+                                                color = badgeColor,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .background(badgeColor.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (tempSelectedId == com.example.data.preferences.PreferencesManager.DOH_CUSTOM) {
+                                    OutlinedTextField(
+                                        value = tempCustomUrl,
+                                        onValueChange = { tempCustomUrl = it },
+                                        label = { Text("Custom DoH URL", color = TextSecondary, fontSize = 12.sp) },
+                                        placeholder = { Text("https://dns.example.com/dns-query", color = TextSecondary.copy(alpha = 0.5f), fontSize = 12.sp) },
+                                        singleLine = true,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = TextPrimary,
+                                            unfocusedTextColor = TextPrimary,
+                                            focusedBorderColor = CinematicRed,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                                            cursorColor = CinematicRed
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp, bottom = 4.dp)
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    val trimmedUrl = tempCustomUrl.trim()
+                                    if (tempSelectedId == com.example.data.preferences.PreferencesManager.DOH_CUSTOM && !trimmedUrl.startsWith("https://", ignoreCase = true)) {
+                                        android.widget.Toast.makeText(context, "Enter a valid https:// DoH URL", android.widget.Toast.LENGTH_SHORT).show()
+                                        return@TextButton
+                                    }
+                                    prefs.dohProvider = tempSelectedId
+                                    prefs.dohCustomUrl = trimmedUrl
+                                    com.example.data.network.AppDohDns.reload(prefs)
+                                    selectedDohId = tempSelectedId
+                                    customDohInput = trimmedUrl
+                                    showDohDialog = false
+                                }
+                            ) {
+                                Text("Save", color = CinematicRed, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDohDialog = false }) {
+                                Text("Cancel", color = TextSecondary)
+                            }
+                        }
+                    )
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDohDialog = true }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Dns,
+                            contentDescription = "DNS over HTTPS",
+                            tint = CinematicRed,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DNS over HTTPS (DoH)",
+                                fontSize = 15.sp,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = currentDohLabel,
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = "Select DNS",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
                 // Section Label: ABOUT & COMMUNITY
                 Text(
                     text = "ABOUT & COMMUNITY",
@@ -930,6 +1288,57 @@ fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 14.dp)
                         )
 
+                        // Official Website Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    try {
+                                        val intent = android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://anyfilm.pages.dev/")
+                                        )
+                                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) { }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = "Website",
+                                tint = CinematicRed,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Official Website",
+                                    color = TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Visit anyfilm.pages.dev",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = "Navigate",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.06f),
+                            thickness = 1.dp,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        )
+
                         // Check for Updates Row
                         Row(
                             modifier = Modifier
@@ -960,8 +1369,8 @@ fun SettingsScreen(
                                     )
                                     val appVersion = remember {
                                         try {
-                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.7"
-                                        } catch (e: Exception) { "4.7" }
+                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.8"
+                                        } catch (e: Exception) { "4.8" }
                                     }
                                     Text(
                                         text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
@@ -997,7 +1406,8 @@ fun SettingsScreen(
                                 val providers = listOf(
                                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
                                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle)
+                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle),
+                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER, "MX Player", R.drawable.ic_ott_mxplayer)
                                 )
                                 providers.forEach { prov ->
                                     val isSelected = viewModel.activeProvider == prov.first
@@ -1005,7 +1415,11 @@ fun SettingsScreen(
                                     val isUnlocked = isMovieBox || viewModel.refreshPremiumUnlockStatus()
 
                                     val onSelect = {
-                                        if (isUnlocked) {
+                                        val isMx = prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER
+                                        if (isMx && !viewModel.detectedDeviceIso.equals("IN", ignoreCase = true) && !viewModel.hasShownMxGeoWarning()) {
+                                            showProviderDialog = false
+                                            showMxGeoWarningDialog = true
+                                        } else if (isUnlocked) {
                                             viewModel.switchProvider(prov.first)
                                             showProviderDialog = false
                                         } else {
@@ -1041,7 +1455,7 @@ fun SettingsScreen(
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
-                                                if (!isMovieBox) {
+                                                if (!isMovieBox && viewModel.remoteAdsEnabled) {
                                                     if (isUnlocked) {
                                                         Text(
                                                             text = "Unlocked (${viewModel.getRemainingUnlockTimeFormatted()})",

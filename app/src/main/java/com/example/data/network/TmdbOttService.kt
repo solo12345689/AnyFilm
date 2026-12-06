@@ -40,6 +40,11 @@ object TmdbOttService {
 
         override fun lookup(hostname: String): List<InetAddress> {
             try {
+                val appDoh = AppDohDns.lookup(hostname)
+                if (appDoh.isNotEmpty()) return appDoh
+            } catch (_: Exception) {}
+
+            try {
                 val sys = Dns.SYSTEM.lookup(hostname)
                 if (sys.isNotEmpty()) return sys
             } catch (_: Exception) {}
@@ -341,5 +346,114 @@ object TmdbOttService {
         val movies = queryTmdb("search/movie", "query=$encoded&page=1")
         val shows = queryTmdb("search/tv", "query=$encoded&page=1")
         (movies + shows).sortedByDescending { it.rating?.toDoubleOrNull() ?: 0.0 }
+    }
+
+    private val starRatingCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    suspend fun fetchStarRating(title: String, isTv: Boolean): String? = withContext(Dispatchers.IO) {
+        val cleanTitle = title.replace(Regex("\\[.*?\\]|\\(.*?\\)"), "").trim()
+        if (cleanTitle.isBlank()) return@withContext null
+        val cacheKey = "${if (isTv) "tv" else "mv"}_${cleanTitle.lowercase()}"
+        starRatingCache[cacheKey]?.let { return@withContext it.ifEmpty { null } }
+
+        val encoded = java.net.URLEncoder.encode(cleanTitle, "UTF-8")
+        val endpoint = if (isTv) "search/tv" else "search/movie"
+        var json: String? = null
+        for (key in API_KEYS) {
+            val url = "https://api.themoviedb.org/3/$endpoint?api_key=$key&query=$encoded&language=en-US&page=1"
+            json = makeRequest(url)
+            if (json != null) break
+        }
+        if (json == null) return@withContext null
+        try {
+            val results = JSONObject(json).optJSONArray("results") ?: return@withContext null
+            val first = results.optJSONObject(0) ?: return@withContext null
+            val voteAvg = first.optDouble("vote_average", 0.0)
+            val formatted = if (voteAvg > 0.0) String.format(java.util.Locale.US, "%.1f", voteAvg) else ""
+            starRatingCache[cacheKey] = formatted
+            formatted.ifEmpty { null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun fetchTitleMetadata(title: String, isTv: Boolean): Pair<List<Int>, String?> = withContext(Dispatchers.IO) {
+        val cleanTitle = title.replace(Regex("\\[.*?\\]|\\(.*?\\)"), "").trim()
+        if (cleanTitle.isBlank()) return@withContext Pair(emptyList(), null)
+        val encoded = java.net.URLEncoder.encode(cleanTitle, "UTF-8")
+        val endpoint = if (isTv) "search/tv" else "search/movie"
+        var json: String? = null
+        for (key in API_KEYS) {
+            val url = "https://api.themoviedb.org/3/$endpoint?api_key=$key&query=$encoded&language=en-US&page=1"
+            json = makeRequest(url)
+            if (json != null) break
+        }
+        if (json == null) return@withContext Pair(emptyList(), null)
+        try {
+            val results = JSONObject(json).optJSONArray("results") ?: return@withContext Pair(emptyList(), null)
+            val first = results.optJSONObject(0) ?: return@withContext Pair(emptyList(), null)
+            val genreArr = first.optJSONArray("genre_ids")
+            val genres = mutableListOf<Int>()
+            if (genreArr != null) {
+                for (i in 0 until genreArr.length()) {
+                    genres.add(genreArr.optInt(i))
+                }
+            }
+            val origLang = first.optString("original_language").takeIf { it.isNotBlank() }
+            Pair(genres, origLang)
+        } catch (_: Exception) {
+            Pair(emptyList(), null)
+        }
+    }
+
+    suspend fun discoverRecentReleases(
+        isTv: Boolean,
+        genreIds: List<Int>,
+        language: String?,
+        isAnime: Boolean
+    ): List<MovieSubject> = withContext(Dispatchers.IO) {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.DAY_OF_YEAR, -30)
+        val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val minDate = dateFormat.format(cal.time)
+        val today = dateFormat.format(java.util.Date())
+
+        val endpoint = if (isTv) "discover/tv" else "discover/movie"
+        val dateParam = if (isTv) "first_air_date" else "primary_release_date"
+
+        val params = StringBuilder("language=en-US&sort_by=popularity.desc&page=1&vote_count.gte=5")
+        params.append("&$dateParam.gte=$minDate&$dateParam.lte=$today")
+
+        if (isAnime) {
+            params.append("&with_genres=16&with_original_language=ja")
+        } else {
+            if (genreIds.isNotEmpty()) {
+                params.append("&with_genres=${genreIds.take(2).joinToString("|")}")
+            }
+            if (!language.isNullOrBlank()) {
+                params.append("&with_original_language=$language")
+            }
+        }
+        val strictResults = queryTmdb(endpoint, params.toString())
+        if (strictResults.size >= 8) return@withContext strictResults
+
+        // Broaden window (180 days) & drop strict language filter if recent niche results are sparse
+        val calBroad = java.util.Calendar.getInstance()
+        calBroad.add(java.util.Calendar.DAY_OF_YEAR, -180)
+        val broadMinDate = dateFormat.format(calBroad.time)
+        val broadParams = StringBuilder("language=en-US&sort_by=popularity.desc&page=1&vote_count.gte=20")
+        broadParams.append("&$dateParam.gte=$broadMinDate&$dateParam.lte=$today")
+        if (isAnime) {
+            broadParams.append("&with_genres=16&with_original_language=ja")
+        } else if (genreIds.isNotEmpty()) {
+            broadParams.append("&with_genres=${genreIds.take(2).joinToString("|")}")
+        }
+        val broadResults = queryTmdb(endpoint, broadParams.toString())
+        val combined = (strictResults + broadResults).distinctBy { it.id }
+        if (combined.size >= 5) return@withContext combined
+
+        val trendingEndpoint = if (isTv) "trending/tv/week" else "trending/movie/week"
+        val trendingResults = queryTmdb(trendingEndpoint, "language=en-US")
+        (combined + trendingResults).distinctBy { it.id }
     }
 }

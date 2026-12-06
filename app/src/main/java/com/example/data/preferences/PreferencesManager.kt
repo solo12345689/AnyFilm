@@ -11,6 +11,7 @@ class PreferencesManager(context: Context) {
         const val PROVIDER_MOVIEBOX = "moviebox"
         const val PROVIDER_ANIFAM = "anifam"
         const val PROVIDER_CASTLE = "castle"
+        const val PROVIDER_MXPLAYER = "mxplayer"
         const val KEY_ACTIVE_PROVIDER = "active_provider"
         const val KEY_SP_CODE = "sp_code"
         const val KEY_LOCAL_ISO = "custom_local_iso"
@@ -25,6 +26,68 @@ class PreferencesManager(context: Context) {
         const val KEY_CASTLE_AUTH_TOKEN = "castle_auth_token"
         const val KEY_CASTLE_USER_ID = "castle_user_id"
         const val KEY_CASTLE_USER_INFO = "castle_user_info"
+        const val KEY_NOTIF_UPDATES_ENABLED = "notif_updates_enabled"
+        const val KEY_NOTIF_RECS_ENABLED = "notif_recs_enabled"
+        const val KEY_LAST_NOTIFIED_UPDATE_CODE = "last_notified_update_code"
+        const val KEY_LAST_REC_NOTIF_TIME = "last_rec_notif_time"
+        const val KEY_NOTIFIED_REC_IDS = "notified_rec_ids"
+        const val KEY_WELCOME_NOTIF_SENT = "welcome_notif_sent"
+        const val KEY_MX_GEO_WARNING_SHOWN = "mx_geo_warning_shown"
+        const val KEY_DOH_PROVIDER = "doh_provider"
+        const val KEY_DOH_CUSTOM_URL = "doh_custom_url"
+        const val DOH_OFF = "off"
+        const val DOH_CLOUDFLARE = "cloudflare"
+        const val DOH_GOOGLE = "google"
+        const val DOH_ADGUARD = "adguard"
+        const val DOH_QUAD9 = "quad9"
+        const val DOH_CUSTOM = "custom"
+    }
+
+    var dohProvider: String
+        get() = prefs.getString(KEY_DOH_PROVIDER, DOH_CLOUDFLARE) ?: DOH_CLOUDFLARE
+        set(value) = prefs.edit().putString(KEY_DOH_PROVIDER, value).apply()
+
+    var dohCustomUrl: String
+        get() = prefs.getString(KEY_DOH_CUSTOM_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DOH_CUSTOM_URL, value.trim()).apply()
+
+    var mxGeoWarningShown: Boolean
+        get() = prefs.getBoolean(KEY_MX_GEO_WARNING_SHOWN, false)
+        set(value) = prefs.edit().putBoolean(KEY_MX_GEO_WARNING_SHOWN, value).apply()
+
+    var welcomeNotificationSent: Boolean
+        get() = prefs.getBoolean(KEY_WELCOME_NOTIF_SENT, false)
+        set(value) = prefs.edit().putBoolean(KEY_WELCOME_NOTIF_SENT, value).apply()
+
+    var notificationsUpdateEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_UPDATES_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_UPDATES_ENABLED, value).apply()
+
+    var notificationsRecommendationsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_RECS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_RECS_ENABLED, value).apply()
+
+    var lastNotifiedUpdateVersionCode: Int
+        get() = prefs.getInt(KEY_LAST_NOTIFIED_UPDATE_CODE, 0)
+        set(value) = prefs.edit().putInt(KEY_LAST_NOTIFIED_UPDATE_CODE, value).apply()
+
+    var lastRecommendationNotificationTime: Long
+        get() = prefs.getLong(KEY_LAST_REC_NOTIF_TIME, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_REC_NOTIF_TIME, value).apply()
+
+    fun getNotifiedRecommendationIds(): Set<String> {
+        return prefs.getStringSet(KEY_NOTIFIED_REC_IDS, emptySet()) ?: emptySet()
+    }
+
+    fun addNotifiedRecommendationId(id: String) {
+        val updated = getNotifiedRecommendationIds().toMutableSet()
+        updated.add(id)
+        if (updated.size > 200) {
+            val trimmed = updated.drop(updated.size - 200).toSet()
+            prefs.edit().putStringSet(KEY_NOTIFIED_REC_IDS, trimmed).apply()
+        } else {
+            prefs.edit().putStringSet(KEY_NOTIFIED_REC_IDS, updated).apply()
+        }
     }
 
     var activeProvider: String
@@ -36,6 +99,9 @@ class PreferencesManager(context: Context) {
 
     val isCastle: Boolean
         get() = activeProvider == PROVIDER_CASTLE
+
+    val isMxPlayer: Boolean
+        get() = activeProvider == PROVIDER_MXPLAYER
 
     fun getActiveCategories(provider: String = activeProvider): String? {
         val key = "active_categories_$provider"

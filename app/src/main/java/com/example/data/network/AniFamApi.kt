@@ -187,6 +187,7 @@ object AniFamRetrofitClient {
         }
 
         val okHttpClient = OkHttpClient.Builder()
+            .dns(AppDohDns)
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)

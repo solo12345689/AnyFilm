@@ -68,7 +68,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
     private val mapAdapter = moshi.adapter(Map::class.java)
 
     private val okHttpClient = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(10, 5, java.util.concurrent.TimeUnit.MINUTES))
+        .dns(AppDohDns)
+        .connectionPool(AppDohDns.registerConnectionPool(okhttp3.ConnectionPool(10, 5, java.util.concurrent.TimeUnit.MINUTES)))
         .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
@@ -76,7 +77,8 @@ class LocalMovieBoxServer(private val context: Context, private val port: Int = 
 
     // Dedicated high-throughput OkHttpClient for video casting proxy with NO read/write timeout (continuous playback)
     private val castOkHttpClient = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(32, 5, java.util.concurrent.TimeUnit.MINUTES))
+        .dns(AppDohDns)
+        .connectionPool(AppDohDns.registerConnectionPool(okhttp3.ConnectionPool(32, 5, java.util.concurrent.TimeUnit.MINUTES)))
         .dispatcher(okhttp3.Dispatcher().apply {
             maxRequests = 128
             maxRequestsPerHost = 32

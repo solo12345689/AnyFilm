@@ -61,6 +61,7 @@ fun ManageCategoriesScreen(
 ) {
     val activeCategories by viewModel.activeCategories.collectAsState()
     val activeIds = activeCategories.map { it.first }
+    var showAdultWarningDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel.isAniFam) {
         if (viewModel.isAniFam) {
@@ -201,6 +202,8 @@ fun ManageCategoriesScreen(
                                 onClick = {
                                     if (isAdded) {
                                         viewModel.removeCategory(cat.first)
+                                    } else if (cat.first == 9 && viewModel.isMovieBox) {
+                                        showAdultWarningDialog = true
                                     } else {
                                         viewModel.addCategory(cat.first, cat.second)
                                     }
@@ -225,5 +228,42 @@ fun ManageCategoriesScreen(
                 }
             }
         }
+    }
+
+    if (showAdultWarningDialog) {
+        AlertDialog(
+            onDismissRequest = { showAdultWarningDialog = false },
+            containerColor = ObsidianCard,
+            title = {
+                Text(
+                    text = "18+ Mature Content Warning",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This category contains mature content intended for viewers 18 years and older. Are you sure you want to add it to your Home Feed?",
+                    color = TextSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdultWarningDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.addCategory(9, "18+")
+                        showAdultWarningDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
+                ) {
+                    Text("I'm 18+, Add", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }

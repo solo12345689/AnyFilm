@@ -748,7 +748,8 @@ object MovieBoxRetrofitClient {
 
     fun getApi(prefs: PreferencesManager): MovieBoxApi {
         val client = OkHttpClient.Builder()
-            .connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .dns(AppDohDns)
+            .connectionPool(AppDohDns.registerConnectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES)))
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)

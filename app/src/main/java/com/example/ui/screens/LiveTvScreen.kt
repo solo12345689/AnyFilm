@@ -76,7 +76,8 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 private val liveHttpClient = OkHttpClient.Builder()
-    .connectionPool(okhttp3.ConnectionPool(32, 5, TimeUnit.MINUTES))
+    .dns(com.example.data.network.AppDohDns)
+    .connectionPool(com.example.data.network.AppDohDns.registerConnectionPool(okhttp3.ConnectionPool(32, 5, TimeUnit.MINUTES)))
     .connectTimeout(12, TimeUnit.SECONDS)
     .readTimeout(18, TimeUnit.SECONDS)
     .addInterceptor { chain ->

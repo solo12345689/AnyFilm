@@ -112,7 +112,7 @@ fun downloadVideo(
     showToast: Boolean = true,
     safeShowPrefixOverride: String? = null,
     subtitles: List<com.example.data.model.SubtitleItem> = emptyList()
-) {
+): Long {
     val postToast: (String) -> Unit = { msg ->
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             try {
@@ -123,7 +123,7 @@ fun downloadVideo(
 
     if (url.isEmpty()) {
         if (showToast) postToast("Stream URL is empty")
-        return
+        return -1L
     }
     try {
         val safeTitle = title.replace(Regex("[^a-zA-Z0-9.-]"), "_")
@@ -270,14 +270,16 @@ fun downloadVideo(
         request.setDescription("Downloading...")
         request.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
         request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_MOVIES, "AnyFilm/$safeShowPrefix/$safeTitle/$fileName")
-        manager.enqueue(request)
+        val enqueuedId = manager.enqueue(request)
         if (showToast) {
             postToast("Download started...")
         }
+        return enqueuedId
     } catch (e: Exception) {
         if (showToast) {
             postToast("Failed to start download: ${e.message}")
         }
+        return -1L
     }
 }
 
@@ -997,7 +999,41 @@ fun ForceUpdateFullScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val updateSiteContext = LocalContext.current
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://anyfilm.pages.dev/")
+                            ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+                            updateSiteContext.startActivity(intent)
+                        } catch (_: Exception) {}
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFF3A3B40))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Language,
+                        contentDescription = "Website",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Download from Website",
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedButton(
                     onClick = onGoToDownloads,
@@ -1166,7 +1202,41 @@ fun AppUpdateDialog(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val updateSiteContext = LocalContext.current
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                val intent = android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://anyfilm.pages.dev/")
+                                ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                updateSiteContext.startActivity(intent)
+                            } catch (_: Exception) {}
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFF3A3B40))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Language,
+                            contentDescription = "Website",
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Download from Website",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
                     TextButton(onClick = onDismiss) {
                         Text(
                             text = "Later",
@@ -2941,10 +3011,10 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
-                25000,   // minBufferMs (25 seconds minimum buffer before idle)
-                120000,  // maxBufferMs (2 minutes max buffer limit)
-                500,     // bufferForPlaybackMs (Only 0.5s needed to start instantly, matching MovieBox np.d.java!)
-                1500     // bufferForPlaybackAfterRebufferMs (Only 1.5 seconds needed to recover)
+                35000,   // minBufferMs (35 seconds minimum buffer)
+                150000,  // maxBufferMs (2.5 minutes max buffer limit)
+                2000,    // bufferForPlaybackMs (2s cushion for smooth start without immediate rebuffer)
+                3500     // bufferForPlaybackAfterRebufferMs (3.5s cushion to recover cleanly)
             )
             .setTargetBufferBytes(targetBufferBytes) // Dynamically calculated safe limit
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -3095,6 +3165,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             }
             val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
                 .setUserAgent(defaultUa)
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(20000)
                 .setAllowCrossProtocolRedirects(true)
             
             val requestHeaders = mutableMapOf<String, String>()
@@ -3171,7 +3243,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             }
 
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
-            if (!subtitleUrl.isNullOrEmpty()) {
+            if (!subtitleUrl.isNullOrEmpty() && !subtitleUrl.startsWith("hls_text:")) {
                 val mimeType = if (subtitleUrl.endsWith(".vtt", ignoreCase = true)) {
                     MimeTypes.TEXT_VTT
                 } else {
@@ -3323,7 +3395,25 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
-    // Dynamic audio track preference sync for all providers (AniFam, Castle, MovieBox)
+    // Dynamic subtitle track sync (including embedded HLS text tracks for MX Player)
+    LaunchedEffect(viewModel.selectedSubtitle) {
+        try {
+            val sub = viewModel.selectedSubtitle
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            if (sub == null) {
+                builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+            } else if (sub.url.startsWith("hls_text:")) {
+                val langCode = sub.url.removePrefix("hls_text:")
+                builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                if (langCode.isNotBlank()) builder.setPreferredTextLanguage(langCode)
+            } else {
+                builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+            }
+            exoPlayer.trackSelectionParameters = builder.build()
+        } catch (_: Exception) {}
+    }
+
+    // Dynamic audio track preference sync for all providers (AniFam, Castle, MovieBox, MX Player)
     LaunchedEffect(viewModel.selectedResource) {
         try {
             val resName = viewModel.selectedResource?.name?.lowercase() ?: ""
@@ -3625,8 +3715,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             if (isScreenLocked) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                val downTime = System.currentTimeMillis()
                                 var isHolding = false
+                                var hasMovedOrDragged = false
+                                val touchSlop = viewConfiguration.touchSlop
 
                                 try {
                                     val longPressTimeout = viewConfiguration.longPressTimeoutMillis
@@ -3636,13 +3727,21 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                             val event = awaitPointerEvent()
                                             val change = event.changes.firstOrNull { it.id == down.id }
                                             if (change == null || !change.pressed) {
+                                                hasMovedOrDragged = true
+                                                break
+                                            }
+                                            if ((change.position - down.position).getDistance() > touchSlop ||
+                                                event.changes.count { it.pressed } > 1 ||
+                                                gestureIndicatorType != null
+                                            ) {
+                                                hasMovedOrDragged = true
                                                 break
                                             }
                                         }
                                     }
                                 } catch (_: androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException) {
-                                    // Long press triggered! Boost playback speed to 2.0x
-                                    if (exoPlayer.isPlaying) {
+                                    // Long press triggered only if user held still without dragging
+                                    if (!hasMovedOrDragged && gestureIndicatorType == null && exoPlayer.isPlaying) {
                                         isHolding = true
                                         speedBeforeLongPress = exoPlayer.playbackParameters.speed
                                         exoPlayer.setPlaybackSpeed(2.0f)
@@ -3916,86 +4015,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             }
         }
 
-        // Swipe Gesture HUD Overlay (Volume 0-200% & Brightness 0-100%)
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = gestureIndicatorType != null,
-                    enter = fadeIn(tween(100)) + scaleIn(tween(100)),
-                    exit = fadeOut(tween(250)),
-                    modifier = Modifier.align(Alignment.Center)
-                ) {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.82f)),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            val isVol = gestureIndicatorType == "volume"
-                            val isBoost = isVol && gestureIndicatorValue > 100
-                            val icon = if (isVol) {
-                                when {
-                                    gestureIndicatorValue == 0 -> Icons.AutoMirrored.Filled.VolumeMute
-                                    gestureIndicatorValue <= 100 -> Icons.AutoMirrored.Filled.VolumeUp
-                                    else -> Icons.AutoMirrored.Filled.VolumeUp
-                                }
-                            } else {
-                                when {
-                                    gestureIndicatorValue < 30 -> Icons.Filled.BrightnessLow
-                                    gestureIndicatorValue < 70 -> Icons.Filled.BrightnessMedium
-                                    else -> Icons.Filled.BrightnessHigh
-                                }
-                            }
-
-                            val themeColor = if (isBoost) Color(0xFFEF4444) else Color.White
-
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = themeColor,
-                                modifier = Modifier.size(36.dp)
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            val titleText = if (isVol) {
-                                if (isBoost) "Volume: $gestureIndicatorValue% (Boost)" else "Volume: $gestureIndicatorValue%"
-                            } else {
-                                "Brightness: $gestureIndicatorValue%"
-                            }
-
-                            Text(
-                                text = titleText,
-                                color = themeColor,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            val maxRange = if (isVol) 200f else 100f
-                            val fillFrac = (gestureIndicatorValue / maxRange).coerceIn(0f, 1f)
-
-                            Box(
-                                modifier = Modifier
-                                    .width(130.dp)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color.White.copy(alpha = 0.2f))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(fillFrac)
-                                        .background(if (isBoost) Color(0xFFEF4444) else Color.White)
-                                )
-                            }
-                        }
-                    }
-                }
+        // Swipe Gesture HUD Overlay (Compact top pill: Volume 0-200% & Brightness 0-100%)
+                GestureIndicatorHud(
+                    gestureIndicatorType = gestureIndicatorType,
+                    gestureIndicatorValue = gestureIndicatorValue,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 28.dp)
+                )
 
                 // Custom Compose Playback Controller Overlay
                 androidx.compose.animation.AnimatedVisibility(
@@ -6241,6 +6268,78 @@ private fun FullscreenQuickActionButton(
 }
 
 // Human readable time formatter helper (mm:ss)
+@Composable
+private fun GestureIndicatorHud(
+    gestureIndicatorType: String?,
+    gestureIndicatorValue: Int,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = gestureIndicatorType != null,
+        enter = fadeIn(tween(100)) + scaleIn(tween(100)),
+        exit = fadeOut(tween(250)),
+        modifier = modifier
+    ) {
+        val isVol = gestureIndicatorType == "volume"
+        val isBoost = isVol && gestureIndicatorValue > 100
+        val icon = if (isVol) {
+            if (gestureIndicatorValue == 0) Icons.AutoMirrored.Filled.VolumeMute
+            else Icons.AutoMirrored.Filled.VolumeUp
+        } else {
+            when {
+                gestureIndicatorValue < 30 -> Icons.Filled.BrightnessLow
+                gestureIndicatorValue < 70 -> Icons.Filled.BrightnessMedium
+                else -> Icons.Filled.BrightnessHigh
+            }
+        }
+        val themeColor = if (isBoost) Color(0xFFEF4444) else Color.White
+        val maxRange = if (isVol) 200f else 100f
+        val fillFrac = (gestureIndicatorValue / maxRange).coerceIn(0f, 1f)
+        val valueText = if (isBoost) "$gestureIndicatorValue% (Boost)" else "$gestureIndicatorValue%"
+
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.Black.copy(alpha = 0.78f))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = themeColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(76.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(fillFrac)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(themeColor)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = valueText,
+                    color = themeColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
 fun formatTime(milliseconds: Long): String {
     val totalSeconds = milliseconds / 1000
     val minutes = totalSeconds / 60
@@ -6583,7 +6682,9 @@ fun DownloadScreen(viewModel: MovieViewModel) {
     }
 
     val downloadedFiles = viewModel.downloadedFiles
-    val activeDownloads = viewModel.activeDownloads
+    val activeDownloads = remember(viewModel.inAppDownloads, viewModel.activeDownloads) {
+        (viewModel.inAppDownloads + viewModel.activeDownloads).distinctBy { it.id }
+    }
     val isScanLoaded = viewModel.isDownloadScanLoaded
     val historyEntities by viewModel.historyList.collectAsState()
     val favoriteEntities by viewModel.favoritesList.collectAsState()
@@ -6651,7 +6752,13 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                     .sortedBy { it.name }
 
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    val combined = (viewModel.inAppDownloads + currentActive).distinctBy { it.id }
+                    val scannedNames = scanned.map { it.nameWithoutExtension }.toSet()
+                    val pendingManual = viewModel.activeDownloads.filter { existing ->
+                        existing.id > 0L &&
+                            currentActive.none { it.id == existing.id } &&
+                            !scannedNames.contains(existing.title.replace(Regex("[^a-zA-Z0-9.-]"), "_"))
+                    }
+                    val combined = (viewModel.inAppDownloads + currentActive + pendingManual).distinctBy { it.id }
                     viewModel.activeDownloads = combined
                     if (viewModel.downloadedFiles.size != scanned.size || viewModel.downloadedFiles.map { it.name } != scanned.map { it.name }) {
                         viewModel.downloadedFiles = scanned
@@ -8081,8 +8188,9 @@ fun OfflinePlayerScreen(
                     if (isOfflineScreenLocked) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val downTime = System.currentTimeMillis()
                         var isHolding = false
+                        var hasMovedOrDragged = false
+                        val touchSlop = viewConfiguration.touchSlop
 
                         try {
                             val longPressTimeout = viewConfiguration.longPressTimeoutMillis
@@ -8091,13 +8199,21 @@ fun OfflinePlayerScreen(
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                     if (change == null || !change.pressed) {
+                                        hasMovedOrDragged = true
+                                        break
+                                    }
+                                    if ((change.position - down.position).getDistance() > touchSlop ||
+                                        event.changes.count { it.pressed } > 1 ||
+                                        gestureIndicatorType != null
+                                    ) {
+                                        hasMovedOrDragged = true
                                         break
                                     }
                                 }
                             }
                         } catch (_: androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException) {
-                            // Long press triggered! Boost playback speed to 2.0x
-                            if (exoPlayer.isPlaying) {
+                            // Long press triggered only if user held still without dragging
+                            if (!hasMovedOrDragged && gestureIndicatorType == null && exoPlayer.isPlaying) {
                                 isHolding = true
                                 offlineSpeedBeforeLongPress = exoPlayer.playbackParameters.speed
                                 exoPlayer.setPlaybackSpeed(2.0f)
@@ -8286,87 +8402,14 @@ fun OfflinePlayerScreen(
             }
         }
 
-        // Swipe Gesture HUD Overlay (Volume 0-200% & Brightness 0-100%)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = gestureIndicatorType != null,
-            enter = fadeIn(tween(100)) + scaleIn(tween(100)),
-            exit = fadeOut(tween(250)),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.82f)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
-                modifier = Modifier.padding(16.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    val isVol = gestureIndicatorType == "volume"
-                    val isBoost = isVol && gestureIndicatorValue > 100
-                    val icon = if (isVol) {
-                        when {
-                            gestureIndicatorValue == 0 -> Icons.AutoMirrored.Filled.VolumeMute
-                            gestureIndicatorValue <= 100 -> Icons.AutoMirrored.Filled.VolumeUp
-                            else -> Icons.AutoMirrored.Filled.VolumeUp
-                        }
-                    } else {
-                        when {
-                            gestureIndicatorValue < 30 -> Icons.Filled.BrightnessLow
-                            gestureIndicatorValue < 70 -> Icons.Filled.BrightnessMedium
-                            else -> Icons.Filled.BrightnessHigh
-                        }
-                    }
-
-                    val themeColor = if (isBoost) Color(0xFFEF4444) else Color.White
-
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = themeColor,
-                        modifier = Modifier.size(36.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    val titleText = if (isVol) {
-                        if (isBoost) "Volume: $gestureIndicatorValue% (Boost)" else "Volume: $gestureIndicatorValue%"
-                    } else {
-                        "Brightness: $gestureIndicatorValue%"
-                    }
-
-                    Text(
-                        text = titleText,
-                        color = themeColor,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    val maxRange = if (isVol) 200f else 100f
-                    val fillFrac = (gestureIndicatorValue / maxRange).coerceIn(0f, 1f)
-
-                    Box(
-                        modifier = Modifier
-                            .width(130.dp)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.White.copy(alpha = 0.2f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fillFrac)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(themeColor)
-                        )
-                    }
-                }
-            }
-        }
+        // Swipe Gesture HUD Overlay (Compact top pill: Volume 0-200% & Brightness 0-100%)
+        GestureIndicatorHud(
+            gestureIndicatorType = gestureIndicatorType,
+            gestureIndicatorValue = gestureIndicatorValue,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 28.dp)
+        )
 
         // Custom Playback Controller Overlay (matching normal player)
         androidx.compose.animation.AnimatedVisibility(
