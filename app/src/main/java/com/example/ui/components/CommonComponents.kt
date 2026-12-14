@@ -221,6 +221,7 @@ fun MovieGridItem(
     movie: MovieSubject,
     modifier: Modifier = Modifier.width(110.dp),
     showRating: Boolean = false,
+    titleMaxLines: Int = 1,
     onClick: () -> Unit
 ) {
     Column(
@@ -264,9 +265,10 @@ fun MovieGridItem(
         Text(
             text = movie.name,
             fontSize = 13.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Medium,
             color = TextPrimary,
-            maxLines = 1,
+            maxLines = titleMaxLines,
             overflow = TextOverflow.Ellipsis
         )
         if (!movie.year.isNullOrBlank() && movie.year != "Not available") {

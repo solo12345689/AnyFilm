@@ -40,6 +40,7 @@ object CastleNetworkClient {
     private val JNI_SUFFIX_TV = "w4rQ=n".toByteArray(Charsets.UTF_8)
 
     private val httpClient = OkHttpClient.Builder()
+        .dns(AppDohDns)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()

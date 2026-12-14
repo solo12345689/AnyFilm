@@ -92,6 +92,47 @@ fun OttHubScreen(
     LaunchedEffect(platform.id, reloadTrigger) {
         isLoadingHub = true
         try {
+            val isInIndia = viewModel.detectedDeviceIso.equals("IN", ignoreCase = true)
+            var loadedNativeMx = false
+            var loadedNativePikaShow = false
+            if (platform.id == "pikashow") {
+                val allSeries = com.example.data.network.PikaShowNetworkClient.getSeriesCatalog()
+                com.example.data.network.PikaShowNetworkClient.prefetchSearchCatalogsInBackground()
+                if (allSeries.isNotEmpty()) {
+                    topMovies = allSeries.take(15)
+                    topShows = allSeries.drop(15).take(20).ifEmpty { allSeries.take(15) }
+                    recentMovies = allSeries.take(20)
+                    popularShows = allSeries.drop(10).take(20).ifEmpty { allSeries.take(15) }
+                    actionContent = allSeries.filter { it.genres.any { g -> g.contains("action", ignoreCase = true) } }.take(20)
+                    comedyContent = allSeries.filter { it.genres.any { g -> g.contains("comedy", ignoreCase = true) } }.take(20)
+                    dramaContent = allSeries.filter { it.genres.any { g -> g.contains("drama", ignoreCase = true) } }.take(20)
+                    thrillerContent = allSeries.filter {
+                        it.genres.any { g -> g.contains("thriller", ignoreCase = true) || g.contains("crime", ignoreCase = true) }
+                    }.take(20)
+                    loadedNativePikaShow = true
+                }
+            } else if (platform.id == "mxplayer" && isInIndia) {
+                val sections = com.example.data.network.MxPlayerNetworkClient.getHomeSections()
+                if (sections.isNotEmpty()) {
+                    val allItems = sections.flatMap { it.items }.distinctBy { it.id }
+                    val movies = allItems.filter { !it.isTvShow }
+                    val shows = allItems.filter { it.isTvShow }
+                    topMovies = movies.take(15).ifEmpty { allItems.take(15) }
+                    topShows = shows.take(15).ifEmpty { allItems.take(15) }
+                    recentMovies = sections.getOrNull(0)?.items ?: allItems.take(15)
+                    popularShows = sections.getOrNull(1)?.items ?: shows.take(15)
+                    actionContent = sections.firstOrNull { it.title.contains("action", ignoreCase = true) }?.items
+                        ?: sections.getOrNull(2)?.items ?: emptyList()
+                    comedyContent = sections.firstOrNull { it.title.contains("comedy", ignoreCase = true) }?.items
+                        ?: sections.getOrNull(3)?.items ?: emptyList()
+                    dramaContent = sections.firstOrNull { it.title.contains("drama", ignoreCase = true) }?.items
+                        ?: sections.getOrNull(4)?.items ?: emptyList()
+                    thrillerContent = sections.firstOrNull { it.title.contains("thriller", ignoreCase = true) || it.title.contains("crime", ignoreCase = true) }?.items
+                        ?: sections.getOrNull(5)?.items ?: emptyList()
+                    loadedNativeMx = allItems.isNotEmpty()
+                }
+            }
+
             if (platform.castlePlatformId != null) {
                 coroutineScope {
                     val pid = platform.castlePlatformId
@@ -113,7 +154,7 @@ fun OttHubScreen(
                     dramaContent = dDrama.await()
                     thrillerContent = dThriller.await()
                 }
-            } else {
+            } else if (!loadedNativeMx && !loadedNativePikaShow) {
                 coroutineScope {
                     val dTopMovies = async { TmdbOttService.getTopMovies(platform) }
                     val dTopShows = async { TmdbOttService.getTopShows(platform) }
@@ -150,7 +191,16 @@ fun OttHubScreen(
         isSearching = true
         delay(400)
         try {
-            if (platform.castlePlatformId != null) {
+            if (platform.id == "pikashow") {
+                searchResults = com.example.data.network.PikaShowNetworkClient.searchSeries(searchQuery.trim())
+            } else if (platform.id == "mxplayer" && viewModel.detectedDeviceIso.equals("IN", ignoreCase = true)) {
+                val mxResults = com.example.data.network.MxPlayerNetworkClient.search(searchQuery.trim())
+                searchResults = if (mxResults.isNotEmpty()) {
+                    mxResults
+                } else {
+                    TmdbOttService.searchPlatform(platform, searchQuery.trim())
+                }
+            } else if (platform.castlePlatformId != null) {
                 searchResults = com.example.data.network.CastleNetworkClient.search(searchQuery.trim())
             } else {
                 val results = TmdbOttService.searchPlatform(platform, searchQuery.trim())
@@ -321,11 +371,11 @@ fun OttHubScreen(
                             .height(480.dp)
                     ) {
                         // Hero Backdrop Image
-                        val backdropUrl = heroItem.backdrop ?: heroItem.poster
-                        AsyncImage(
-                            model = backdropUrl,
-                            contentDescription = heroItem.name,
-                            contentScale = ContentScale.Crop,
+                        SmartOttPoster(
+                            posterUrl = heroItem.backdrop ?: heroItem.poster,
+                            title = heroItem.name,
+                            isTvShow = heroItem.isTvShow,
+                            targetWidthPx = 1080,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
@@ -487,12 +537,16 @@ fun OttHubScreen(
                     }
                 }
 
-                // Shelf 1: Top 10 Movies / Top 10 in India (With visible big hollow numbers)
+                // Shelf 1: Top 10 Movies / Top 10 in India / Top 10 Series (With visible big hollow numbers)
                 if (topMovies.isNotEmpty()) {
                     item {
                         Spacer(modifier = Modifier.height(24.dp))
                         Text(
-                            text = if (platform.id == "prime") "Top 10 in India" else "Top 10 Movies",
+                            text = when (platform.id) {
+                                "prime" -> "Top 10 in India"
+                                "pikashow" -> "Top 10 Series"
+                                else -> "Top 10 Movies"
+                            },
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -510,7 +564,7 @@ fun OttHubScreen(
                     item {
                         Spacer(modifier = Modifier.height(24.dp))
                         Text(
-                            text = "Top 10 Shows",
+                            text = if (platform.id == "pikashow") "Trending Series" else "Top 10 Shows",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -523,11 +577,11 @@ fun OttHubScreen(
                     }
                 }
 
-                // Shelf 3: Recently Added Movies
+                // Shelf 3: Recently Added Movies / Series
                 if (recentMovies.isNotEmpty()) {
                     item {
                         OttStandardShelf(
-                            title = "Recently Added Movies",
+                            title = if (platform.id == "pikashow") "Recently Added Series" else "Recently Added Movies",
                             items = recentMovies,
                             onMovieClick = { movie -> viewModel.selectSubject(movie) }
                         )
@@ -639,10 +693,11 @@ fun TopTenRankShelf(
                         .align(Alignment.CenterEnd),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF141419))
                 ) {
-                    AsyncImage(
-                        model = movie.poster,
-                        contentDescription = movie.name,
-                        contentScale = ContentScale.Crop,
+                    SmartOttPoster(
+                        posterUrl = movie.poster,
+                        title = movie.name,
+                        isTvShow = movie.isTvShow,
+                        targetWidthPx = 360,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -682,10 +737,11 @@ fun OttStandardShelf(
                         .clickable { onMovieClick(movie) },
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF141419))
                 ) {
-                    AsyncImage(
-                        model = movie.poster,
-                        contentDescription = movie.name,
-                        contentScale = ContentScale.Crop,
+                    SmartOttPoster(
+                        posterUrl = movie.poster,
+                        title = movie.name,
+                        isTvShow = movie.isTvShow,
+                        targetWidthPx = 360,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -822,10 +878,11 @@ fun OttSearchContent(
                             .clickable { onMovieClick(movie) },
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF141419))
                     ) {
-                        AsyncImage(
-                            model = movie.poster,
-                            contentDescription = movie.name,
-                            contentScale = ContentScale.Crop,
+                        SmartOttPoster(
+                            posterUrl = movie.poster,
+                            title = movie.name,
+                            isTvShow = movie.isTvShow,
+                            targetWidthPx = 360,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -835,4 +892,42 @@ fun OttSearchContent(
             Spacer(modifier = Modifier.weight(1f))
         }
     }
+}
+
+@Composable
+fun SmartOttPoster(
+    posterUrl: String?,
+    title: String,
+    isTvShow: Boolean,
+    targetWidthPx: Int = 360,
+    modifier: Modifier = Modifier
+) {
+    val initialUrl = remember(posterUrl, targetWidthPx) {
+        com.example.util.ImageOptimizer.getOptimalUrl(posterUrl, targetWidthPx)
+    }
+    var currentUrl by remember(initialUrl, title) { mutableStateOf(initialUrl) }
+    var needsTmdbFallback by remember(initialUrl, title) { mutableStateOf(initialUrl.isBlank()) }
+    var triedTmdb by remember(initialUrl, title) { mutableStateOf(false) }
+
+    LaunchedEffect(needsTmdbFallback, title) {
+        if (needsTmdbFallback && !triedTmdb) {
+            triedTmdb = true
+            val tmdbPoster = TmdbOttService.searchPosterUrl(title, isTvShow)
+            if (!tmdbPoster.isNullOrBlank()) {
+                currentUrl = com.example.util.ImageOptimizer.getOptimalUrl(tmdbPoster, targetWidthPx)
+            }
+        }
+    }
+
+    AsyncImage(
+        model = currentUrl,
+        contentDescription = title,
+        contentScale = ContentScale.Crop,
+        onError = {
+            if (!triedTmdb) {
+                needsTmdbFallback = true
+            }
+        },
+        modifier = modifier
+    )
 }

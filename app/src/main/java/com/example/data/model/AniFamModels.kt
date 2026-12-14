@@ -223,6 +223,12 @@ data class AniFamSubtitle(
 )
 
 @JsonClass(generateAdapter = true)
+data class AniFamSkipInfo(
+    val intro: List<Int>? = null,
+    val outro: List<Int>? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class AniFamPlaySource(
     val kind: String? = null,
     val server: String? = null,
@@ -230,7 +236,8 @@ data class AniFamPlaySource(
     val url: String? = null,
     val media_headers: Map<String, String>? = null,
     val qualities: List<AniFamQuality> = emptyList(),
-    val subtitles: List<AniFamSubtitle> = emptyList()
+    val subtitles: List<AniFamSubtitle> = emptyList(),
+    val skip: AniFamSkipInfo? = null
 )
 
 @JsonClass(generateAdapter = true)

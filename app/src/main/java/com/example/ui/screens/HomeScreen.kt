@@ -122,7 +122,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
             viewModel = viewModel,
             onBack = { selectedOttPlatform = null }
         )
-    } else if (viewModel.isDashboardLoading) {
+    } else if (viewModel.isDashboardLoading || (viewModel.isCategoryLoading && bannerMovies.isEmpty() && validSections.isEmpty() && categoryMovies.isEmpty())) {
         DashboardShimmerScreen()
     } else {
         LazyColumn(

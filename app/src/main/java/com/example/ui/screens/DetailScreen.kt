@@ -217,7 +217,10 @@ fun DetailScreen(viewModel: MovieViewModel) {
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Genres row
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
                         subject.genres.forEach { gen ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = ObsidianCard),
@@ -357,7 +360,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                     Spacer(modifier = Modifier.height(24.dp))
 
                     // Action buttons
-                    if (!subject.isTvShow) {
+                    if (!subject.isTvShow && !viewModel.isLoadingEpisodes) {
                         Button(
                             onClick = {
                                 if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
