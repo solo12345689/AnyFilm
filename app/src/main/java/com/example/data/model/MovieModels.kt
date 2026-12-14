@@ -67,7 +67,9 @@ data class ResourceDetector(
 @JsonClass(generateAdapter = true)
 data class PlayInfo(
     val streamList: List<StreamItem> = emptyList(),
-    val subTitleList: List<SubtitleItem> = emptyList()
+    val subTitleList: List<SubtitleItem> = emptyList(),
+    val skipIntroStartSec: Int? = null,
+    val skipIntroEndSec: Int? = null
 )
 
 @JsonClass(generateAdapter = true)

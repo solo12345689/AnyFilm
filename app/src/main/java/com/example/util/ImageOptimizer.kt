@@ -46,8 +46,8 @@ object ImageOptimizer {
             return "$cleanUrl${separator}x-oss-process=image/resize,w_$bucketWidth/quality,q_90/format,webp"
         }
 
-        // 2. TMDB CDN Optimization (image.tmdb.org)
-        if (trimmedUrl.contains("image.tmdb.org")) {
+        // 2. TMDB CDN Optimization (image.tmdb.org & www.themoviedb.org/t/p/...)
+        if (trimmedUrl.contains("image.tmdb.org") || trimmedUrl.contains("themoviedb.org/t/p/")) {
             val tmdbSize = when {
                 targetWidthPx <= 185 -> "w185"
                 targetWidthPx <= 342 -> "w342"
@@ -56,7 +56,9 @@ object ImageOptimizer {
                 targetWidthPx <= 1280 -> "w1280"
                 else -> "original"
             }
-            return trimmedUrl.replace(Regex("/t/p/(w\\d+|original)/"), "/t/p/$tmdbSize/")
+            return trimmedUrl
+                .replace(Regex("https?://(www\\.)?themoviedb\\.org/t/p/"), "https://image.tmdb.org/t/p/")
+                .replace(Regex("/t/p/(w\\d+|original)/"), "/t/p/$tmdbSize/")
         }
 
         return trimmedUrl

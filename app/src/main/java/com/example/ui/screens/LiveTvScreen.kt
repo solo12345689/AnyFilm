@@ -458,8 +458,10 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         try {
                             val timestamp = System.currentTimeMillis()
                             val jioUrls = listOf(
-                                "https://still-haze-50d5.lindahicks827.workers.dev/playlist.m3u?t=$timestamp",
-                                "https://livetgtv.lovable.app/api/public/playlist.m3u?t=$timestamp"
+                                "https://tghub.lindahicks827.workers.dev/",
+                                "https://master.ranasufyan5205007.workers.dev/jiotvplus.m3u?token=jiotvplus",
+                                "https://master.ranasufyan5205007.workers.dev/jiotv.m3u?token=jiotv",
+                                "https://still-haze-50d5.lindahicks827.workers.dev/playlist.m3u?t=$timestamp"
                             )
                             var parsedChannels = emptyList<UnifiedChannel>()
                             for (jUrl in jioUrls) {
@@ -520,24 +522,43 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                     val fancodeDeferred = async {
                         try {
                             val timestamp = System.currentTimeMillis()
-                            val fcUrl = "https://raw.githubusercontent.com/sayanpal514-hue/FANCODE-AUTO-UPDATED-PLAYLIST/main/fancode.m3u?t=$timestamp"
-                            val fcReq = Request.Builder()
-                                .url(fcUrl)
-                                .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                                .header("Pragma", "no-cache")
-                                .build()
-                            val fcResp = liveHttpClient.newCall(fcReq).execute()
-                            if (fcResp.isSuccessful) {
-                                val fcBody = fcResp.body?.string() ?: ""
-                                parseM3uChannels(fcBody).map {
-                                    it.copy(
-                                        category = "Fancode",
-                                        isJioTv = false
-                                    )
-                                }
-                            } else {
-                                emptyList()
+                            val fcUrls = listOf(
+                                "https://fancodeyash.mehengipadegi.workers.dev/",
+                                "https://raw.githubusercontent.com/sayanpal514-hue/FANCODE-AUTO-UPDATED-PLAYLIST/main/fancode.m3u?t=$timestamp",
+                                "https://raw.githubusercontent.com/drmlive/fancode-live-events/refs/heads/main/fancode.m3u?t=$timestamp"
+                            )
+                            var fcList = emptyList<UnifiedChannel>()
+                            for (fcUrl in fcUrls) {
+                                try {
+                                    val fcReq = Request.Builder()
+                                        .url(fcUrl)
+                                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                                        .header("Pragma", "no-cache")
+                                        .build()
+                                    val fcResp = liveHttpClient.newCall(fcReq).execute()
+                                    if (fcResp.isSuccessful) {
+                                        val fcBody = fcResp.body?.string() ?: ""
+                                        val parsed = parseM3uChannels(fcBody).filter { ch ->
+                                            val label = "${ch.name} ${ch.category}".lowercase()
+                                            ch.streamUrl.isNotBlank() &&
+                                                !label.contains("upcoming") &&
+                                                !label.contains("finished") &&
+                                                !label.contains("ended") &&
+                                                !label.contains("completed") &&
+                                                !label.contains("not started") &&
+                                                !label.contains("starts at") &&
+                                                !label.contains("starts in")
+                                        }.map {
+                                            it.copy(category = "Fancode", isJioTv = false)
+                                        }
+                                        if (parsed.isNotEmpty()) {
+                                            fcList = parsed
+                                            break
+                                        }
+                                    }
+                                } catch (_: Exception) {}
                             }
+                            fcList
                         } catch (_: Exception) {
                             emptyList()
                         }
@@ -572,43 +593,162 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
                         }
                     }
 
+                    // 4. SunXT (ClearKey DASH channels) in its own separate SunXT section
+                    val sunxtDeferred = async {
+                        try {
+                            val timestamp = System.currentTimeMillis()
+                            val sunUrl = "https://raw.githubusercontent.com/alexandermail371/cricfytv/refs/heads/main/sunxt.m3u?t=$timestamp"
+                            val sunReq = Request.Builder()
+                                .url(sunUrl)
+                                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                                .header("Pragma", "no-cache")
+                                .build()
+                            val sunResp = liveHttpClient.newCall(sunReq).execute()
+                            if (sunResp.isSuccessful) {
+                                val sunBody = sunResp.body?.string() ?: ""
+                                parseJioM3uChannels(sunBody).map {
+                                    it.copy(category = "SunXT", isJioTv = false)
+                                }
+                            } else {
+                                emptyList()
+                            }
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+
                     val jioChannels = jioDeferred.await()
                     val fancodeChannels = fancodeDeferred.await()
                     val sonyChannels = sonyDeferred.await()
+                    val sunxtChannels = sunxtDeferred.await()
+
+                    // 5. Additional verified India categories (Cricket Live, DishTV, Waves, LG TV)
+                    suspend fun fetchIndiaPlaylist(urls: List<String>, catName: String): List<UnifiedChannel> {
+                        for (u in urls) {
+                            try {
+                                val req = Request.Builder()
+                                    .url(u)
+                                    .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                                    .header("Pragma", "no-cache")
+                                    .build()
+                                val resp = liveHttpClient.newCall(req).execute()
+                                if (resp.isSuccessful) {
+                                    val body = resp.body?.string().orEmpty()
+                                    val parsed = parseJioM3uChannels(body).map {
+                                        it.copy(category = catName, isJioTv = false)
+                                    }
+                                    if (parsed.isNotEmpty()) return parsed
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        return emptyList()
+                    }
+
+                    val cricketDeferred = async {
+                        val parts = listOf(
+                            async { fetchIndiaPlaylist(listOf("https://raw.githubusercontent.com/srhady/willow-event/refs/heads/main/primevideo_sports.m3u"), "Cricket Live") },
+                            async { fetchIndiaPlaylist(listOf("https://raw.githubusercontent.com/srhady/willow-event/refs/heads/main/live_sports.m3u"), "Cricket Live") },
+                            async { fetchIndiaPlaylist(listOf("https://raw.githubusercontent.com/abusaeeidx/CricHd-playlists-Auto-Update-permanent/refs/heads/main/ALL.m3u"), "Cricket Live") }
+                        )
+                        parts.flatMap { it.await() }.filter { ch ->
+                            val label = "${ch.name} ${ch.category}".lowercase()
+                            ch.streamUrl.isNotBlank() &&
+                                !label.contains("upcoming") &&
+                                !label.contains("finished") &&
+                                !label.contains("ended") &&
+                                !label.contains("completed") &&
+                                !label.contains("not started") &&
+                                !label.contains("starts at") &&
+                                !label.contains("starts in")
+                        }.distinctBy { it.name.lowercase() to it.streamUrl }
+                    }
+                    val dishtvDeferred = async {
+                        fetchIndiaPlaylist(listOf("https://raw.githubusercontent.com/alex4528y/m3u/refs/heads/main/dishtv.m3u"), "DishTV")
+                    }
+                    val wavesDeferred = async {
+                        val w = fetchIndiaPlaylist(
+                            listOf(
+                                "https://playlists-by-playztv.pages.dev/wavesno.m3u",
+                                "https://raw.githubusercontent.com/alex4528y/m3u/refs/heads/main/waves.m3u"
+                            ),
+                            "Waves"
+                        )
+                        val d = fetchIndiaPlaylist(listOf("https://playlists-by-playztv.pages.dev/dangalp.m3u"), "Waves")
+                        (w + d).distinctBy { it.name.lowercase() to it.streamUrl }
+                    }
+                    val lgtvDeferred = async {
+                        fetchIndiaPlaylist(listOf("https://raw.githubusercontent.com/himanshu-temp/m3u/main/lgtv.m3u"), "LG TV")
+                    }
+
+                    val cricketChannels = cricketDeferred.await()
+                    val dishtvChannels = dishtvDeferred.await()
+                    val wavesChannels = wavesDeferred.await()
+                    val lgtvChannels = lgtvDeferred.await()
 
                     val mergedChannels = mutableListOf<UnifiedChannel>()
 
-                    // Separate sections: Sony LIV, FanCode, and Primary Jio channels (kept distinct)
+                    // Separate sections: Sony LIV, FanCode, Cricket Live, SunXT, DishTV, Waves, LG TV, and Primary Jio channels
                     mergedChannels.addAll(sonyChannels)
                     mergedChannels.addAll(fancodeChannels)
+                    mergedChannels.addAll(cricketChannels)
+                    mergedChannels.addAll(sunxtChannels)
+                    mergedChannels.addAll(dishtvChannels)
+                    mergedChannels.addAll(wavesChannels)
+                    mergedChannels.addAll(lgtvChannels)
                     mergedChannels.addAll(jioChannels)
 
                     mergedChannels
                 } else if (selectedCountryCode == "AF") {
-                    // AnyFilm TV (1,088+ Global Channels: Sports, beIN, Movies, Kids, etc.)
-                    val urls = listOf(
-                        "https://tv-api.isplay.my.id/api/v1/playlist.m3u",
-                        "https://raw.githubusercontent.com/dhasap/dhanytv/main/dhanytv.m3u"
-                    )
-                    var channelsList = emptyList<UnifiedChannel>()
-                    for (u in urls) {
-                        try {
+                    // AnyFilm TV (Global Channels + verified FAST TV categories)
+                    val primaryDeferred = async {
+                        val urls = listOf(
+                            "https://tv-api.isplay.my.id/api/v1/playlist.m3u",
+                            "https://raw.githubusercontent.com/dhasap/dhanytv/main/dhanytv.m3u"
+                        )
+                        for (u in urls) {
+                            try {
+                                val req = Request.Builder()
+                                    .url(u)
+                                    .header("User-Agent", "Mozilla/5.0")
+                                    .build()
+                                val resp = liveHttpClient.newCall(req).execute()
+                                if (resp.isSuccessful) {
+                                    val body = resp.body?.string().orEmpty()
+                                    val parsed = parseAnyFilmTvM3u(body)
+                                    if (parsed.isNotEmpty()) return@async parsed
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        emptyList<UnifiedChannel>()
+                    }
+
+                    suspend fun fetchGlobalCategory(url: String, catName: String): List<UnifiedChannel> {
+                        return try {
                             val req = Request.Builder()
-                                .url(u)
+                                .url(url)
                                 .header("User-Agent", "Mozilla/5.0")
                                 .build()
                             val resp = liveHttpClient.newCall(req).execute()
                             if (resp.isSuccessful) {
                                 val body = resp.body?.string().orEmpty()
-                                val parsed = parseAnyFilmTvM3u(body)
-                                if (parsed.isNotEmpty()) {
-                                    channelsList = parsed
-                                    break
-                                }
-                            }
-                        } catch (_: Exception) {}
+                                parseAnyFilmTvM3u(body).map { it.copy(category = catName) }
+                            } else emptyList()
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
                     }
-                    channelsList
+
+                    val localNowDeferred = async { fetchGlobalCategory("https://www.apsattv.com/localnow.m3u", "Local Now") }
+                    val vizioDeferred = async { fetchGlobalCategory("https://www.apsattv.com/vizio.m3u", "Vizio TV") }
+                    val fireTvDeferred = async { fetchGlobalCategory("https://www.apsattv.com/firetv.m3u", "Fire TV") }
+                    val tdtDeferred = async { fetchGlobalCategory("https://www.tdtchannels.com/lists/tv.m3u", "TDT Global") }
+
+                    val combined = primaryDeferred.await() +
+                        localNowDeferred.await() +
+                        vizioDeferred.await() +
+                        fireTvDeferred.await() +
+                        tdtDeferred.await()
+                    combined.distinctBy { it.name.lowercase() to it.streamUrl }
                 } else {
                     // M3U stream catalog from iptv-org
                     val countryParam = selectedCountryCode.lowercase()
@@ -916,6 +1056,24 @@ fun LiveTvScreen(viewModel: com.example.ui.viewmodel.MovieViewModel? = null) {
     }
 }
 
+private fun parsePipeHeaders(rawLine: String): Pair<String, Map<String, String>?> {
+    val cleanUrl = rawLine.substringBefore("|").trim()
+    val pipePart = rawLine.substringAfter("|", "")
+    if (pipePart.isBlank()) return cleanUrl to null
+    val parsedHeaders = mutableMapOf<String, String>()
+    pipePart.split("&").forEach { kv ->
+        val eqIdx = kv.indexOf('=')
+        if (eqIdx > 0) {
+            val k = kv.substring(0, eqIdx).trim()
+            val v = kv.substring(eqIdx + 1).trim()
+            if (k.isNotEmpty() && v.isNotEmpty()) {
+                parsedHeaders[k] = v
+            }
+        }
+    }
+    return cleanUrl to parsedHeaders.ifEmpty { null }
+}
+
 private fun parseJioM3uChannels(content: String): List<UnifiedChannel> {
     val channels = mutableListOf<UnifiedChannel>()
     val lines = content.lines()
@@ -939,14 +1097,13 @@ private fun parseJioM3uChannels(content: String): List<UnifiedChannel> {
             currentGroup = rawGroup.split(";").firstOrNull()?.trim()?.ifBlank { "General" } ?: "General"
             val commaIdx = trimmed.lastIndexOf(',')
             currentName = if (commaIdx != -1) trimmed.substring(commaIdx + 1).trim() else "Live Channel"
-            currentKey = null
-            currentCookie = null
         } else if (trimmed.startsWith("#KODIPROP:inputstream.adaptive.license_key=")) {
             currentKey = trimmed.substringAfter("=").trim()
         } else if (trimmed.contains("__hdnea__=")) {
             currentCookie = trimmed.substringAfter("__hdnea__=").substringBefore("\"").substringBefore("}").substringBefore(";").trim()
         } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             if (currentName.isNotEmpty()) {
+                val (cleanUrl, parsedHeaders) = parsePipeHeaders(trimmed)
                 val isKids = currentName.contains("cartoon", ignoreCase = true) ||
                         currentName.contains("pogo", ignoreCase = true) ||
                         currentName.contains("hungama", ignoreCase = true) ||
@@ -965,14 +1122,18 @@ private fun parseJioM3uChannels(content: String): List<UnifiedChannel> {
                         name = currentName,
                         logo = currentLogo ?: "https://jiotv.catchup.cdn.jio.com/dare_images/images/${currentName.replace(" ", "")}.png",
                         category = cleanGroup,
-                        streamUrl = trimmed,
+                        streamUrl = cleanUrl,
                         isJioTv = true,
                         directKeyId = currentKey,
                         directCookie = currentCookie,
-                        isDirectWorker = true
+                        isDirectWorker = true,
+                        headers = parsedHeaders
                     )
                 )
             }
+            currentName = ""
+            currentKey = null
+            currentCookie = null
             currentName = ""
             currentId = ""
             currentLogo = null
@@ -1008,7 +1169,8 @@ private fun parseM3uChannels(content: String): List<UnifiedChannel> {
             currentName = if (commaIdx != -1) trimmed.substring(commaIdx + 1).trim() else "Live Channel"
         } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             if (currentName.isNotEmpty()) {
-                var streamUrl = trimmed
+                val (cleanPipeUrl, parsedHeaders) = parsePipeHeaders(trimmed)
+                var streamUrl = cleanPipeUrl
                 if (streamUrl.contains("cid=") && (streamUrl.contains("jp-primehome") || streamUrl.contains(":8000"))) {
                     val cid = Regex("""cid=([a-zA-Z0-9_-]+)""").find(streamUrl)?.groupValues?.getOrNull(1)
                     if (!cid.isNullOrBlank()) {
@@ -1025,7 +1187,8 @@ private fun parseM3uChannels(content: String): List<UnifiedChannel> {
                         logo = currentLogo,
                         category = currentGroup,
                         streamUrl = streamUrl,
-                        isJioTv = false
+                        isJioTv = false,
+                        headers = parsedHeaders
                     )
                 )
             }
@@ -1360,7 +1523,9 @@ fun SelectCountryDialog(
 data class LiveAudioTrackItem(
     val language: String,
     val displayName: String,
-    val isSelected: Boolean
+    val isSelected: Boolean,
+    val trackGroup: androidx.media3.common.TrackGroup? = null,
+    val trackIndex: Int = 0
 )
 
 /**
@@ -1559,8 +1724,8 @@ fun UnifiedLiveTvPlayerDialog(
                         val trackGroup = group.mediaTrackGroup
                         for (i in 0 until trackGroup.length) {
                             val format = trackGroup.getFormat(i)
-                            val lang = format.language ?: "und"
-                            val label = format.label ?: when (lang) {
+                            val lang = (format.language ?: "und").lowercase()
+                            val label = format.label?.takeIf { it.isNotBlank() } ?: when (lang) {
                                 "hi", "hin" -> "Hindi"
                                 "en", "eng" -> "English"
                                 "ta", "tam" -> "Tamil"
@@ -1577,7 +1742,9 @@ fun UnifiedLiveTvPlayerDialog(
                                 LiveAudioTrackItem(
                                     language = lang,
                                     displayName = label,
-                                    isSelected = group.isTrackSelected(i)
+                                    isSelected = group.isTrackSelected(i),
+                                    trackGroup = trackGroup,
+                                    trackIndex = i
                                 )
                             )
                         }
@@ -2499,10 +2666,21 @@ fun UnifiedLiveTvPlayerDialog(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(if (track.isSelected) CinematicRed.copy(alpha = 0.2f) else ObsidianCard)
                                         .clickable {
-                                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                            val paramsBuilder = exoPlayer.trackSelectionParameters
                                                 .buildUpon()
-                                                .setPreferredAudioLanguage(track.language)
-                                                .build()
+                                                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                                            if (track.trackGroup != null) {
+                                                paramsBuilder.setOverrideForType(
+                                                    androidx.media3.common.TrackSelectionOverride(
+                                                        track.trackGroup,
+                                                        track.trackIndex
+                                                    )
+                                                )
+                                            } else if (track.language != "und") {
+                                                paramsBuilder.setPreferredAudioLanguage(track.language)
+                                            }
+                                            exoPlayer.trackSelectionParameters = paramsBuilder.build()
                                             showAudioDialog = false
                                         }
                                         .padding(horizontal = 14.dp, vertical = 10.dp),

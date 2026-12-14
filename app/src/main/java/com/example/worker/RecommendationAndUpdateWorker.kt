@@ -7,7 +7,9 @@ import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -15,6 +17,7 @@ import com.example.data.local.HistoryEntity
 import com.example.data.local.MovieDatabase
 import com.example.data.model.MovieSubject
 import com.example.data.network.AniFamRetrofitClient
+import com.example.data.network.AppDohDns
 import com.example.data.network.CastleNetworkClient
 import com.example.data.network.MovieBoxDirectSearchClient
 import com.example.data.network.MxPlayerNetworkClient
@@ -38,6 +41,7 @@ class RecommendationAndUpdateWorker(
         private const val TAG = "RecUpdateWorker"
         private const val LEGACY_UNIQUE_WORK_NAME = "anyfilm_periodic_notif_check"
         private const val UNIQUE_WORK_NAME = "anyfilm_periodic_notif_check_v2"
+        private const val IMMEDIATE_WORK_NAME = "anyfilm_immediate_notif_check"
         private const val REC_COOLDOWN_MS = 3L * 60 * 60 * 1000 // every 3 hours
         private const val REC_JITTER_GRACE_MS = 15L * 60 * 1000 // tolerate WorkManager early execution
 
@@ -67,7 +71,29 @@ class RecommendationAndUpdateWorker(
 
             wm.enqueueUniquePeriodicWork(
                 UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request
+            )
+
+            // Also arm AlarmManager fallback so 3-hour checks fire even when the app is closed / Doze-throttled
+            NotificationAlarmReceiver.scheduleNextAlarm(
+                context,
+                TimeUnit.MINUTES.toMillis(initialDelayMinutes)
+            )
+        }
+
+        fun enqueueImmediateCheck(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val request = OneTimeWorkRequestBuilder<RecommendationAndUpdateWorker>()
+                .setConstraints(constraints)
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
                 request
             )
         }
@@ -77,6 +103,12 @@ class RecommendationAndUpdateWorker(
         if (!AppNotificationHelper.hasNotificationPermission(applicationContext)) {
             return@withContext Result.success()
         }
+
+        // Ensure DoH DNS and network clients are initialized when woken up in a cold background process
+        try {
+            AppDohDns.init(applicationContext)
+            MxPlayerNetworkClient.init(applicationContext)
+        } catch (_: Exception) {}
 
         val prefs = PreferencesManager(applicationContext)
 
@@ -91,6 +123,7 @@ class RecommendationAndUpdateWorker(
             }
         }
 
+        NotificationAlarmReceiver.scheduleNextAlarm(applicationContext)
         Result.success()
     }
 

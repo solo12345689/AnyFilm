@@ -568,16 +568,20 @@ class MovieRepository(
         }
     }
 
+    private fun isPikaShowSubject(subjectId: String): Boolean {
+        return subjectId.startsWith("pikashow_")
+    }
+
     private fun isCastleSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
     }
 
     private fun isAniFamSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
     }
 
     private fun isMxPlayerSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("mxplayer_") || (isMxPlayer && !subjectId.startsWith("castle_") && !subjectId.startsWith("anifam_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
+        return subjectId.startsWith("mxplayer_") || (isMxPlayer && !subjectId.startsWith("castle_") && !subjectId.startsWith("anifam_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
     }
 
     private fun parseAniFamId(subjectId: String): Int? {
@@ -588,7 +592,14 @@ class MovieRepository(
         val cached = detailCache[subjectId]
         if (cached != null) return@withContext cached
 
-        if (isMxPlayerSubject(subjectId)) {
+        if (isPikaShowSubject(subjectId)) {
+            val res = com.example.data.network.PikaShowNetworkClient.getDetail(subjectId)
+            if (res != null) {
+                detailCache[subjectId] = res
+                detailCache[res.id] = res
+            }
+            res
+        } else if (isMxPlayerSubject(subjectId)) {
             val res = MxPlayerNetworkClient.getDetail(subjectId)
             if (res != null) {
                 detailCache[subjectId] = res
@@ -693,7 +704,9 @@ class MovieRepository(
     }
 
     suspend fun getEpisodes(subjectId: String, season: Int): List<Episode> = withContext(Dispatchers.IO) {
-        if (isMxPlayerSubject(subjectId)) {
+        if (isPikaShowSubject(subjectId)) {
+            com.example.data.network.PikaShowNetworkClient.getEpisodes(subjectId, season)
+        } else if (isMxPlayerSubject(subjectId)) {
             MxPlayerNetworkClient.getEpisodes(subjectId, season)
         } else if (isCastleSubject(subjectId)) {
             CastleNetworkClient.getEpisodes(subjectId, season)
@@ -746,7 +759,9 @@ class MovieRepository(
         quality: String = "1080p",
         resourceId: String? = null
     ): PlayInfo = withContext(Dispatchers.IO) {
-        if (isMxPlayerSubject(subjectId)) {
+        if (isPikaShowSubject(subjectId)) {
+            com.example.data.network.PikaShowNetworkClient.getPlayInfo(subjectId, season, episode, resourceId)
+        } else if (isMxPlayerSubject(subjectId)) {
             MxPlayerNetworkClient.getPlayInfo(subjectId, episode, season)
         } else if (isCastleSubject(subjectId)) {
             CastleNetworkClient.getPlayInfo(subjectId, episode, season, resourceId)
@@ -833,16 +848,93 @@ class MovieRepository(
                     }
                 }
 
-                PlayInfo(streamList = streams, subTitleList = subtitles)
+                var skipIntro = directSource?.skip?.intro
+                if (skipIntro == null && directSource?.server_id != null) {
+                    try {
+                        val resolvedForSkip = aniFamApi.resolveSource(
+                            epId,
+                            mapOf("server_id" to directSource.server_id!!, "track" to track)
+                        )
+                        skipIntro = resolvedForSkip.skip?.intro
+                    } catch (_: Exception) {}
+                }
+                val introStart = skipIntro?.getOrNull(0)
+                val introEnd = skipIntro?.getOrNull(1)
+                val validIntro = introStart != null && introEnd != null && introEnd > introStart
+
+                // Also scan the alternate track (sub vs dub) so all language subtitles are available
+                val altTrack = if (track == "dub") "sub" else "dub"
+                try {
+                    val altResp = aniFamApi.playEpisode(epId, mapOf("track" to altTrack))
+                    val altSources = mutableListOf<AniFamPlaySource>()
+                    altSources.addAll(altResp.sources)
+                    if (altResp.sources.none { it.subtitles.isNotEmpty() }) {
+                        val altSid = altResp.sources.firstOrNull { it.server_id != null }?.server_id
+                        if (altSid != null) {
+                            try {
+                                altSources.add(aniFamApi.resolveSource(epId, mapOf("server_id" to altSid, "track" to altTrack)))
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    altSources.forEach { src ->
+                        src.subtitles.forEach { sub ->
+                            if (!sub.url.isNullOrEmpty()) {
+                                val label = sub.label?.trim()
+                                val cleanLang = when {
+                                    !label.isNullOrBlank() -> {
+                                        if (label.contains("English", ignoreCase = true) && label.contains("subtitled by", ignoreCase = true)) {
+                                            "English"
+                                        } else {
+                                            label
+                                        }
+                                    }
+                                    sub.lang?.equals("en", ignoreCase = true) == true -> "English"
+                                    !sub.lang.isNullOrBlank() -> sub.lang.uppercase()
+                                    else -> "English"
+                                }
+                                subtitles.add(SubtitleItem(language = cleanLang, url = sub.url))
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                PlayInfo(
+                    streamList = streams,
+                    subTitleList = deduplicateSubtitles(subtitles),
+                    skipIntroStartSec = if (validIntro) introStart else null,
+                    skipIntroEndSec = if (validIntro) introEnd else null
+                )
             } catch (e: Exception) {
                 PlayInfo()
             }
         } else {
             try {
-                api.playInfo(subjectId, season, episode, quality, resourceId)
+                val rawInfo = api.playInfo(subjectId, season, episode, quality, resourceId)
+                rawInfo.copy(subTitleList = deduplicateSubtitles(rawInfo.subTitleList))
             } catch (e: Exception) {
                 PlayInfo(emptyList(), emptyList())
             }
+        }
+    }
+
+    private fun deduplicateSubtitles(subtitles: List<SubtitleItem>): List<SubtitleItem> {
+        if (subtitles.isEmpty()) return emptyList()
+        val seenUrls = mutableSetOf<String>()
+        val deduped = mutableListOf<SubtitleItem>()
+        for (sub in subtitles) {
+            val cleanUrl = sub.url.trim()
+            if (cleanUrl.isEmpty()) continue
+            if (seenUrls.add(cleanUrl.lowercase())) {
+                val mappedLang = com.example.ui.screens.mapLanguageCodeToName(sub.language.trim().ifBlank { "Track" })
+                deduped.add(sub.copy(language = mappedLang, url = cleanUrl))
+            }
+        }
+        val langCounts = mutableMapOf<String, Int>()
+        return deduped.map { sub ->
+            val key = sub.language.lowercase()
+            val count = langCounts.getOrDefault(key, 0) + 1
+            langCounts[key] = count
+            if (count > 1) sub.copy(language = "${sub.language} ($count)") else sub
         }
     }
 
@@ -901,6 +993,34 @@ class MovieRepository(
     }
 
     suspend fun getSearchSuggestions(query: String? = null): List<String> = withContext(Dispatchers.IO) {
+        val cleanQuery = query?.trim()
+        if (!cleanQuery.isNullOrEmpty()) {
+            val tmdbSuggestions = try {
+                com.example.data.network.TmdbOttService.searchSuggestions(cleanQuery, animeOnly = isAniFam)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (isAniFam) {
+                val aniFamExtra = if (tmdbSuggestions.size < 6) {
+                    try {
+                        aniFamApi.searchSuggest(cleanQuery).map { it.displayName }
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                } else emptyList()
+                return@withContext (tmdbSuggestions + aniFamExtra).distinctBy { it.lowercase() }.take(15)
+            }
+            if (tmdbSuggestions.isNotEmpty()) {
+                return@withContext tmdbSuggestions
+            }
+            return@withContext try {
+                val response = api.getSearchSuggestions(cleanQuery)
+                if (response.code == 0 || response.code == 200) response.data else emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
         if (isCastle) {
             listOf(
                 "Mirzapur",
@@ -918,32 +1038,24 @@ class MovieRepository(
                 "Stranger Things"
             )
         } else if (isAniFam) {
-            if (query.isNullOrBlank()) {
-                return@withContext listOf(
-                    "Solo Leveling",
-                    "Demon Slayer: Kimetsu no Yaiba",
-                    "Jujutsu Kaisen",
-                    "Attack on Titan",
-                    "One Piece",
-                    "Naruto: Shippuden",
-                    "Bleach: Thousand-Year Blood War",
-                    "Chainsaw Man",
-                    "Spy x Family",
-                    "Death Note"
-                )
-            }
-            try {
-                val suggestions = aniFamApi.searchSuggest(query)
-                suggestions.map { it.displayName }
-            } catch (e: Exception) {
-                emptyList()
-            }
+            listOf(
+                "Solo Leveling",
+                "Demon Slayer: Kimetsu no Yaiba",
+                "Jujutsu Kaisen",
+                "Attack on Titan",
+                "One Piece",
+                "Naruto: Shippuden",
+                "Bleach: Thousand-Year Blood War",
+                "Chainsaw Man",
+                "Spy x Family",
+                "Death Note"
+            )
         } else {
             try {
-                val response = api.getSearchSuggestions(query)
+                val response = api.getSearchSuggestions(null)
                 if ((response.code == 0 || response.code == 200) && response.data.isNotEmpty()) {
                     response.data
-                } else if (query.isNullOrBlank()) {
+                } else {
                     listOf(
                         "Deadpool & Wolverine",
                         "Dune: Part Two",
@@ -956,8 +1068,6 @@ class MovieRepository(
                         "Breaking Bad",
                         "Spider-Man: Across the Spider-Verse"
                     )
-                } else {
-                    emptyList()
                 }
             } catch (e: Exception) {
                 if (query.isNullOrBlank()) {

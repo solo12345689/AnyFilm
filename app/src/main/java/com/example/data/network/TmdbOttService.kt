@@ -124,6 +124,21 @@ object TmdbOttService {
             networkId = 2739
         ),
         OttPlatform(
+            id = "pikashow",
+            name = "PikaShow",
+            iconRes = R.drawable.ic_ott_pikashow,
+            brandColor = Color(0xFFFBBF24),
+            bgGradientTop = Color(0xFF261A05)
+        ),
+        OttPlatform(
+            id = "mxplayer",
+            name = "MX Player",
+            iconRes = R.drawable.ic_ott_mxplayer,
+            brandColor = Color(0xFF0088FF),
+            bgGradientTop = Color(0xFF061A33),
+            watchProviderId = 515
+        ),
+        OttPlatform(
             id = "appletv",
             name = "Apple TV+",
             iconRes = R.drawable.ic_ott_appletv,
@@ -455,5 +470,115 @@ object TmdbOttService {
         val trendingEndpoint = if (isTv) "trending/tv/week" else "trending/movie/week"
         val trendingResults = queryTmdb(trendingEndpoint, "language=en-US")
         (combined + trendingResults).distinctBy { it.id }
+    }
+
+    private val posterFallbackCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    suspend fun searchPosterUrl(rawTitle: String, isTvShow: Boolean): String? = withContext(Dispatchers.IO) {
+        val cleaned = rawTitle
+            .replace(Regex("\\[.*?\\]|\\(.*?\\)"), " ")
+            .replace(Regex("(?i)\\b(hindi|english|tamil|telugu|dual|dubbed|dub|sub|season\\s*\\d+|s\\d+)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return@withContext null
+
+        val cacheKey = "${isTvShow}_${cleaned.lowercase()}"
+        posterFallbackCache[cacheKey]?.let { return@withContext it.ifEmpty { null } }
+
+        val encoded = java.net.URLEncoder.encode(cleaned, "UTF-8")
+        val endpoint = if (isTvShow) "search/tv" else "search/movie"
+        var json: String? = null
+        for (key in API_KEYS) {
+            val url = "https://api.themoviedb.org/3/$endpoint?api_key=$key&query=$encoded&language=en-US&include_adult=false&page=1"
+            json = makeRequest(url)
+            if (json != null) break
+        }
+        if (json == null) {
+            // Fallback to multi search if tv/movie specific returned null
+            for (key in API_KEYS) {
+                val url = "https://api.themoviedb.org/3/search/multi?api_key=$key&query=$encoded&language=en-US&include_adult=false&page=1"
+                json = makeRequest(url)
+                if (json != null) break
+            }
+        }
+        if (json == null) return@withContext null
+
+        try {
+            val root = JSONObject(json)
+            val results = root.optJSONArray("results") ?: return@withContext null
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val posterPath = item.optString("poster_path")
+                if (posterPath.isNotBlank() && posterPath != "null") {
+                    val fullUrl = "https://image.tmdb.org/t/p/w500$posterPath"
+                    posterFallbackCache[cacheKey] = fullUrl
+                    return@withContext fullUrl
+                }
+            }
+        } catch (_: Exception) {}
+        posterFallbackCache[cacheKey] = ""
+        null
+    }
+
+    suspend fun searchSuggestions(query: String, animeOnly: Boolean = false): List<String> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return@withContext emptyList()
+        val encoded = java.net.URLEncoder.encode(clean, "UTF-8")
+        var json: String? = null
+        for (key in API_KEYS) {
+            val url = "https://api.themoviedb.org/3/search/multi?api_key=$key&query=$encoded&language=en-US&include_adult=false&page=1"
+            json = makeRequest(url)
+            if (json != null) break
+        }
+        if (json == null) return@withContext emptyList()
+
+        val titles = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        try {
+            val root = JSONObject(json)
+            val results = root.optJSONArray("results") ?: return@withContext emptyList()
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val mediaType = item.optString("media_type")
+                if (mediaType != "movie" && mediaType != "tv") continue
+                if (item.optBoolean("adult", false)) continue
+
+                if (animeOnly) {
+                    val genreIds = item.optJSONArray("genre_ids")
+                    var hasAnimation = false
+                    if (genreIds != null) {
+                        for (g in 0 until genreIds.length()) {
+                            if (genreIds.optInt(g) == 16) {
+                                hasAnimation = true
+                                break
+                            }
+                        }
+                    }
+                    if (!hasAnimation) continue
+
+                    val origLang = item.optString("original_language")
+                    val originCountries = item.optJSONArray("origin_country")
+                    var isJapan = origLang.equals("ja", ignoreCase = true)
+                    if (!isJapan && originCountries != null) {
+                        for (c in 0 until originCountries.length()) {
+                            if (originCountries.optString(c).equals("JP", ignoreCase = true)) {
+                                isJapan = true
+                                break
+                            }
+                        }
+                    }
+                    if (!isJapan) continue
+                }
+
+                val title = (if (mediaType == "tv") item.optString("name") else item.optString("title"))
+                    .ifBlank { if (mediaType == "tv") item.optString("original_name") else item.optString("original_title") }
+                    .trim()
+                if (title.isNotEmpty() && seen.add(title.lowercase())) {
+                    titles.add(title)
+                    if (titles.size >= 15) break
+                }
+            }
+        } catch (_: Exception) {}
+        titles
     }
 }

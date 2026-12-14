@@ -91,7 +91,10 @@ class PreferencesManager(context: Context) {
     }
 
     var activeProvider: String
-        get() = prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX) ?: PROVIDER_MOVIEBOX
+        get() {
+            val saved = prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX) ?: PROVIDER_MOVIEBOX
+            return if (saved == PROVIDER_MXPLAYER) PROVIDER_MOVIEBOX else saved
+        }
         set(value) = prefs.edit().putString(KEY_ACTIVE_PROVIDER, value).apply()
 
     val isAniFam: Boolean
@@ -194,6 +197,22 @@ class PreferencesManager(context: Context) {
     var maxConcurrentConnections: Int
         get() = prefs.getInt("max_concurrent_connections", 10)
         set(value) = prefs.edit().putInt("max_concurrent_connections", value).apply()
+
+    var downloadStorageMode: String
+        get() = prefs.getString("download_storage_mode", "internal") ?: "internal"
+        set(value) = prefs.edit().putString("download_storage_mode", value).apply()
+
+    var skipIntroEnabled: Boolean
+        get() = prefs.getBoolean("player_skip_intro_enabled", true)
+        set(value) = prefs.edit().putBoolean("player_skip_intro_enabled", value).apply()
+
+    var nextEpisodeTimingMode: String
+        get() = prefs.getString("player_next_ep_timing_mode", "ending_5m") ?: "ending_5m"
+        set(value) = prefs.edit().putString("player_next_ep_timing_mode", value).apply()
+
+    var nextEpisodeCustomMinutes: Int
+        get() = prefs.getInt("player_next_ep_custom_minutes", 5)
+        set(value) = prefs.edit().putInt("player_next_ep_custom_minutes", value).apply()
 
     var premiumUnlockTimestamp: Long
         get() = prefs.getLong("premium_unlock_timestamp", 0L)

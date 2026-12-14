@@ -46,7 +46,6 @@ fun SettingsScreen(
 ) {
     var showLoginForm by remember { mutableStateOf(false) }
     var showMxNoLoginDialog by remember { mutableStateOf(false) }
-    var showMxGeoWarningDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val history by viewModel.historyList.collectAsState()
     val favorites by viewModel.favoritesList.collectAsState()
@@ -103,49 +102,6 @@ fun SettingsScreen(
                         Toast.makeText(context, "Failed to load image: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
                 }
-            }
-
-            if (showMxGeoWarningDialog) {
-                AlertDialog(
-                    onDismissRequest = { showMxGeoWarningDialog = false },
-                    containerColor = ObsidianCard,
-                    title = {
-                        Text(
-                            text = "India Only Provider",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "MX Player is geo-restricted to India. If you are outside India, please connect to an Indian VPN to stream, or choose another provider.",
-                            color = TextSecondary,
-                            fontSize = 14.sp
-                        )
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showMxGeoWarningDialog = false }) {
-                            Text("Cancel", color = TextSecondary)
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                viewModel.markMxGeoWarningShown()
-                                showMxGeoWarningDialog = false
-                                if (viewModel.refreshPremiumUnlockStatus()) {
-                                    viewModel.switchProvider(com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER)
-                                } else {
-                                    viewModel.pendingProviderSwitch = com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER
-                                    viewModel.showSupportDialog = true
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = CinematicRed)
-                        ) {
-                            Text("Try Anyway", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                )
             }
 
             if (showMxNoLoginDialog) {
@@ -687,8 +643,8 @@ fun SettingsScreen(
                                 thickness = 1.dp,
                                 modifier = Modifier.padding(horizontal = 14.dp)
                             )
-                        } else if (viewModel.isMovieBox) {
-                            // Location Selection Row (MovieBox only)
+                        } else if (false && viewModel.isMovieBox) {
+                            // Location Selection Row (MovieBox only - hidden while MovieBox enforces IP-based region)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -793,159 +749,572 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                        }
 
-
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Section Label: DOWNLOAD PREFERENCES
-                Text(
-                    text = "DOWNLOAD PREFERENCES",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 14.dp, horizontal = 16.dp)
-                    ) {
-                        // Parallel Downloads
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CallSplit,
-                                contentDescription = "Parallel downloads",
-                                tint = TextPrimary,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .rotate(180f)
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.06f),
+                                thickness = 1.dp,
+                                modifier = Modifier.padding(horizontal = 14.dp)
                             )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column {
-                                Text(
-                                    text = "Parallel downloads",
-                                    fontSize = 15.sp,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "How many different items that can be downloaded in parallel",
-                                    fontSize = 12.sp,
-                                    color = TextSecondary,
-                                    lineHeight = 16.sp
-                                )
-                            }
                         }
+
+                        // Download Preferences Row inside PREFERENCES
+                        val downloadPrefs = remember { com.example.data.preferences.PreferencesManager(context) }
+                        var showDownloadPrefsDialog by remember { mutableStateOf(false) }
+                        var downloadStorageMode by remember { mutableStateOf(downloadPrefs.downloadStorageMode) }
+                        val sdCardDir = remember {
+                            val extDirs = context.getExternalFilesDirs(android.os.Environment.DIRECTORY_MOVIES)
+                            if (extDirs != null && extDirs.size > 1) {
+                                (1 until extDirs.size).mapNotNull { extDirs[it] }.firstOrNull {
+                                    android.os.Environment.getExternalStorageState(it) == android.os.Environment.MEDIA_MOUNTED
+                                }
+                            } else null
+                        }
+                        val storageLabel = if (downloadStorageMode == "sdcard" && sdCardDir != null) "SD Card" else "Phone Storage"
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clickable { showDownloadPrefsDialog = true }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Slider(
-                                value = viewModel.maxParallelDownloads.toFloat(),
-                                onValueChange = { viewModel.setParallelDownloads(it.toInt()) },
-                                valueRange = 1f..10f,
-                                steps = 8,
-                                modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = Color.White,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = "Download",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "Download",
+                                        fontSize = 15.sp,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${viewModel.maxParallelDownloads} parallel • $storageLabel",
+                                        fontSize = 12.sp,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = "Navigate",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(
-                                text = "${viewModel.maxParallelDownloads}",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                modifier = Modifier.width(28.dp),
-                                textAlign = TextAlign.End
+                        }
+
+                        if (showDownloadPrefsDialog) {
+                            fun formatFreeGb(dir: java.io.File?): String {
+                                if (dir == null) return ""
+                                return try {
+                                    val stat = android.os.StatFs(dir.absolutePath)
+                                    val freeGb = stat.availableBytes / (1024.0 * 1024.0 * 1024.0)
+                                    String.format("%.1f GB free", freeGb)
+                                } catch (_: Exception) {
+                                    ""
+                                }
+                            }
+                            val internalDir = remember {
+                                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES)
+                                    ?: context.filesDir
+                            }
+                            val internalFree = remember { formatFreeGb(internalDir) }
+                            val sdFree = remember(sdCardDir) { formatFreeGb(sdCardDir) }
+
+                            AlertDialog(
+                                onDismissRequest = { showDownloadPrefsDialog = false },
+                                containerColor = ObsidianCard,
+                                shape = RoundedCornerShape(20.dp),
+                                title = {
+                                    Text(
+                                        text = "Download Preferences",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp
+                                    )
+                                },
+                                text = {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                    ) {
+                                        // Parallel Downloads
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CallSplit,
+                                                contentDescription = "Parallel downloads",
+                                                tint = TextPrimary,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .rotate(180f)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Parallel downloads",
+                                                    fontSize = 14.sp,
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "Items downloaded in parallel",
+                                                    fontSize = 11.sp,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 4.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Slider(
+                                                value = viewModel.maxParallelDownloads.toFloat(),
+                                                onValueChange = { viewModel.setParallelDownloads(it.toInt()) },
+                                                valueRange = 1f..10f,
+                                                steps = 8,
+                                                modifier = Modifier.weight(1f),
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = CinematicRed,
+                                                    activeTrackColor = CinematicRed,
+                                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f),
+                                                    activeTickColor = Color.White.copy(alpha = 0.5f),
+                                                    inactiveTickColor = Color.White.copy(alpha = 0.2f)
+                                                )
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(CinematicRed.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${viewModel.maxParallelDownloads}",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = TextPrimary
+                                                )
+                                            }
+                                        }
+
+                                        HorizontalDivider(
+                                            color = Color.White.copy(alpha = 0.08f),
+                                            thickness = 1.dp,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        )
+
+                                        // Concurrent Connections
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.MergeType,
+                                                contentDescription = "Concurrent connections",
+                                                tint = TextPrimary,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .rotate(180f)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Concurrent connections",
+                                                    fontSize = 14.sp,
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "Connections per download",
+                                                    fontSize = 11.sp,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 4.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Slider(
+                                                value = viewModel.maxConcurrentConnections.toFloat(),
+                                                onValueChange = { viewModel.setConcurrentConnections(it.toInt()) },
+                                                valueRange = 1f..32f,
+                                                steps = 30,
+                                                modifier = Modifier.weight(1f),
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = CinematicRed,
+                                                    activeTrackColor = CinematicRed,
+                                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f),
+                                                    activeTickColor = Color.White.copy(alpha = 0.4f),
+                                                    inactiveTickColor = Color.White.copy(alpha = 0.15f)
+                                                )
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(CinematicRed.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${viewModel.maxConcurrentConnections}",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = TextPrimary
+                                                )
+                                            }
+                                        }
+
+                                        HorizontalDivider(
+                                            color = Color.White.copy(alpha = 0.08f),
+                                            thickness = 1.dp,
+                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        )
+
+                                        // Download Location
+                                        Text(
+                                            text = "Download Location",
+                                            fontSize = 13.sp,
+                                            color = TextSecondary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(bottom = 8.dp)
+                                        )
+
+                                        val isPhoneSelected = downloadStorageMode != "sdcard" || sdCardDir == null
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (isPhoneSelected) CinematicRed.copy(alpha = 0.14f) else Color.Transparent)
+                                                .clickable {
+                                                    downloadStorageMode = "internal"
+                                                    downloadPrefs.downloadStorageMode = "internal"
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            RadioButton(
+                                                selected = isPhoneSelected,
+                                                onClick = {
+                                                    downloadStorageMode = "internal"
+                                                    downloadPrefs.downloadStorageMode = "internal"
+                                                },
+                                                colors = RadioButtonDefaults.colors(
+                                                    selectedColor = CinematicRed,
+                                                    unselectedColor = TextSecondary
+                                                )
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Phone Storage",
+                                                    color = TextPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = if (isPhoneSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                                val sub = if (internalFree.isNotEmpty()) "Movies/AnyFilm ($internalFree)" else "Movies/AnyFilm"
+                                                Text(sub, color = TextSecondary, fontSize = 11.sp)
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(4.dp))
+
+                                        val isSdSelected = downloadStorageMode == "sdcard" && sdCardDir != null
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (isSdSelected) CinematicRed.copy(alpha = 0.14f) else Color.Transparent)
+                                                .clickable(enabled = sdCardDir != null) {
+                                                    downloadStorageMode = "sdcard"
+                                                    downloadPrefs.downloadStorageMode = "sdcard"
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            RadioButton(
+                                                selected = isSdSelected,
+                                                enabled = sdCardDir != null,
+                                                onClick = {
+                                                    if (sdCardDir != null) {
+                                                        downloadStorageMode = "sdcard"
+                                                        downloadPrefs.downloadStorageMode = "sdcard"
+                                                    }
+                                                },
+                                                colors = RadioButtonDefaults.colors(
+                                                    selectedColor = CinematicRed,
+                                                    unselectedColor = TextSecondary
+                                                )
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Column {
+                                                Text(
+                                                    text = if (sdCardDir != null) "SD Card" else "SD Card (Not detected)",
+                                                    color = if (sdCardDir != null) TextPrimary else TextSecondary.copy(alpha = 0.5f),
+                                                    fontSize = 14.sp,
+                                                    fontWeight = if (isSdSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                )
+                                                Text(
+                                                    text = if (sdCardDir != null) {
+                                                        if (sdFree.isNotEmpty()) "External SD ($sdFree)" else "External SD Storage"
+                                                    } else {
+                                                        "Insert an SD card to store downloads externally"
+                                                    },
+                                                    color = TextSecondary.copy(alpha = if (sdCardDir != null) 1f else 0.6f),
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { showDownloadPrefsDialog = false }) {
+                                        Text("Done", color = CinematicRed, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             )
                         }
 
                         HorizontalDivider(
                             color = Color.White.copy(alpha = 0.06f),
                             thickness = 1.dp,
-                            modifier = Modifier.padding(vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp)
                         )
 
-                        // Concurrent Connections
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MergeType,
-                                contentDescription = "Concurrent connections",
-                                tint = TextPrimary,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .rotate(180f)
-                            )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column {
-                                Text(
-                                    text = "Concurrent connections",
-                                    fontSize = 15.sp,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "How many concurrent connections each download can use while downloading",
-                                    fontSize = 12.sp,
-                                    color = TextSecondary,
-                                    lineHeight = 16.sp
-                                )
-                            }
+                        // Player Preferences Row inside PREFERENCES
+                        var showPlayerPrefsDialog by remember { mutableStateOf(false) }
+                        var skipIntroEnabled by remember { mutableStateOf(downloadPrefs.skipIntroEnabled) }
+                        var nextEpTimingMode by remember { mutableStateOf(downloadPrefs.nextEpisodeTimingMode) }
+                        var nextEpCustomMins by remember { mutableStateOf(downloadPrefs.nextEpisodeCustomMinutes) }
+                        val nextEpSummary = when (nextEpTimingMode) {
+                            "from_start" -> "Next Ep: From Start"
+                            "custom" -> "Next Ep: Last ${nextEpCustomMins}m"
+                            else -> "Next Ep: Last 5m"
                         }
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clickable { showPlayerPrefsDialog = true }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Slider(
-                                value = viewModel.maxConcurrentConnections.toFloat(),
-                                onValueChange = { viewModel.setConcurrentConnections(it.toInt()) },
-                                valueRange = 1f..32f,
-                                steps = 30,
-                                modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = Color.White,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Player",
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(
-                                text = "${viewModel.maxConcurrentConnections}",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                modifier = Modifier.width(28.dp),
-                                textAlign = TextAlign.End
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "Player",
+                                        fontSize = 15.sp,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Skip Intro: ${if (skipIntroEnabled) "On" else "Off"} • $nextEpSummary",
+                                        fontSize = 12.sp,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = "Navigate",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+
+                        if (showPlayerPrefsDialog) {
+                            AlertDialog(
+                                onDismissRequest = { showPlayerPrefsDialog = false },
+                                containerColor = ObsidianCard,
+                                shape = RoundedCornerShape(20.dp),
+                                title = {
+                                    Text(
+                                        text = "Player Preferences",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp
+                                    )
+                                },
+                                text = {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                    ) {
+                                        // Skip Intro Toggle
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (skipIntroEnabled) CinematicRed.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+                                                .clickable {
+                                                    skipIntroEnabled = !skipIntroEnabled
+                                                    downloadPrefs.skipIntroEnabled = skipIntroEnabled
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                                Text(
+                                                    text = "Skip Intro Button",
+                                                    fontSize = 14.sp,
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "Show Skip Intro on supported episodes",
+                                                    fontSize = 11.sp,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                            Switch(
+                                                checked = skipIntroEnabled,
+                                                onCheckedChange = {
+                                                    skipIntroEnabled = it
+                                                    downloadPrefs.skipIntroEnabled = it
+                                                },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color.White,
+                                                    checkedTrackColor = CinematicRed
+                                                )
+                                            )
+                                        }
+
+                                        HorizontalDivider(
+                                            color = Color.White.copy(alpha = 0.08f),
+                                            thickness = 1.dp,
+                                            modifier = Modifier.padding(vertical = 12.dp)
+                                        )
+
+                                        Text(
+                                            text = "Next Episode Button Timing",
+                                            fontSize = 13.sp,
+                                            color = TextSecondary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(bottom = 8.dp)
+                                        )
+
+                                        val timingOptions = listOf(
+                                            Triple("ending_5m", "Ending 5 min", "Show during the last 5 minutes"),
+                                            Triple("from_start", "From start", "Always show from the start of episode"),
+                                            Triple("custom", "Custom", "Choose custom minutes before end")
+                                        )
+
+                                        timingOptions.forEach { (modeId, title, desc) ->
+                                            val isSelected = nextEpTimingMode == modeId
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 2.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (isSelected) CinematicRed.copy(alpha = 0.14f) else Color.Transparent)
+                                                    .clickable {
+                                                        nextEpTimingMode = modeId
+                                                        downloadPrefs.nextEpisodeTimingMode = modeId
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                RadioButton(
+                                                    selected = isSelected,
+                                                    onClick = {
+                                                        nextEpTimingMode = modeId
+                                                        downloadPrefs.nextEpisodeTimingMode = modeId
+                                                    },
+                                                    colors = RadioButtonDefaults.colors(
+                                                        selectedColor = CinematicRed,
+                                                        unselectedColor = TextSecondary
+                                                    )
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Column {
+                                                    Text(
+                                                        text = title,
+                                                        color = TextPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                    )
+                                                    Text(desc, color = TextSecondary, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+
+                                        if (nextEpTimingMode == "custom") {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 8.dp, start = 8.dp, end = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Slider(
+                                                    value = nextEpCustomMins.toFloat(),
+                                                    onValueChange = {
+                                                        val v = it.toInt()
+                                                        nextEpCustomMins = v
+                                                        downloadPrefs.nextEpisodeCustomMinutes = v
+                                                    },
+                                                    valueRange = 1f..15f,
+                                                    steps = 13,
+                                                    modifier = Modifier.weight(1f),
+                                                    colors = SliderDefaults.colors(
+                                                        thumbColor = CinematicRed,
+                                                        activeTrackColor = CinematicRed,
+                                                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                                                    )
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(CinematicRed.copy(alpha = 0.16f))
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "${nextEpCustomMins}m",
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = TextPrimary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { showPlayerPrefsDialog = false }) {
+                                        Text("Done", color = CinematicRed, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            )
+                        }
+
+
                     }
                 }
 
@@ -1406,8 +1775,7 @@ fun SettingsScreen(
                                 val providers = listOf(
                                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
                                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER, "MX Player", R.drawable.ic_ott_mxplayer)
+                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle)
                                 )
                                 providers.forEach { prov ->
                                     val isSelected = viewModel.activeProvider == prov.first
@@ -1415,11 +1783,7 @@ fun SettingsScreen(
                                     val isUnlocked = isMovieBox || viewModel.refreshPremiumUnlockStatus()
 
                                     val onSelect = {
-                                        val isMx = prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_MXPLAYER
-                                        if (isMx && !viewModel.detectedDeviceIso.equals("IN", ignoreCase = true) && !viewModel.hasShownMxGeoWarning()) {
-                                            showProviderDialog = false
-                                            showMxGeoWarningDialog = true
-                                        } else if (isUnlocked) {
+                                        if (isUnlocked) {
                                             viewModel.switchProvider(prov.first)
                                             showProviderDialog = false
                                         } else {
