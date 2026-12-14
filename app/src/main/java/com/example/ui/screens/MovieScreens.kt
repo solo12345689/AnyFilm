@@ -59,6 +59,7 @@ import com.example.data.model.MovieSubject
 import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
 import com.example.ui.theme.*
+import com.example.ui.components.DownloadQualityPickerSheet
 import com.example.ui.components.SupportUnlockDialog
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.ActiveDownload
@@ -2753,6 +2754,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     var activeSheet by remember { mutableStateOf<String?>(null) }
+    var showPlayerDownloadQualitySheet by remember { mutableStateOf(false) }
     var isDownloadSelectionMode by remember { mutableStateOf(false) }
     var selectedDownloadQuality by remember { mutableStateOf(viewModel.defaultDownloadQuality.ifEmpty { "1080p" }) }
     val selectedDownloadEpisodes = remember { androidx.compose.runtime.mutableStateListOf<com.example.data.model.Episode>() }
@@ -4548,16 +4550,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         }
 
                                         IconButton(onClick = {
-                                            val safeTitle = if (subject.isTvShow) {
-                                                "${subject.name} S${viewModel.selectedSeason}E${viewModel.currentEpisode?.episodeNumber}"
-                                            } else {
-                                                subject.name
-                                            }
-                                            val bestStream = viewModel.playInfo?.streamList?.let { viewModel.selectHighestQualityStream(it) }
-                                            val targetStream = if (viewModel.isAniFam) (viewModel.selectedStream ?: bestStream) else (bestStream ?: viewModel.selectedStream)
-                                            val dlUrl = targetStream?.url?.takeIf { it.isNotEmpty() && !it.contains("b164fbfb4347792950bdfbfb563d39d9.mp4") } ?: streamUrl
-                                            val cookies = targetStream?.cookie ?: viewModel.selectedStream?.cookie ?: ""
-                                            viewModel.startDownload(context, subject, safeTitle, dlUrl, cookies, viewModel.playInfo?.subTitleList ?: emptyList())
+                                            showPlayerDownloadQualitySheet = true
                                         }) {
                                             Icon(
                                                 Icons.Filled.Download,
@@ -6191,6 +6184,40 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 }
+    if (showPlayerDownloadQualitySheet) {
+        val playerDownloadQualities = remember(playInfo.streamList) {
+            viewModel.filterDownloadableStreams(playInfo.streamList)
+        }
+        val downloadTitle = if (subject.isTvShow) {
+            "${subject.name} S${viewModel.selectedSeason}E${viewModel.currentEpisode?.episodeNumber}"
+        } else {
+            subject.name
+        }
+        DownloadQualityPickerSheet(
+            title = "Select Download Quality",
+            subtitle = downloadTitle,
+            qualities = playerDownloadQualities,
+            isLoading = false,
+            errorMessage = "No downloadable qualities available",
+            onSelectQuality = { selectedItem ->
+                showPlayerDownloadQualitySheet = false
+                val dlUrl = selectedItem.url.takeIf {
+                    it.isNotEmpty() && !it.contains("b164fbfb4347792950bdfbfb563d39d9.mp4")
+                } ?: streamUrl
+                val cookies = selectedItem.cookie.ifEmpty { viewModel.selectedStream?.cookie ?: "" }
+                viewModel.startDownload(
+                    context,
+                    subject,
+                    downloadTitle,
+                    dlUrl,
+                    cookies,
+                    playInfo.subTitleList,
+                    targetQuality = selectedItem.quality
+                )
+            },
+            onDismiss = { showPlayerDownloadQualitySheet = false }
+        )
+    }
 }
 
 @Composable

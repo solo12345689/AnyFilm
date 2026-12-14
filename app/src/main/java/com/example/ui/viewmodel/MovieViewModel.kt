@@ -176,18 +176,33 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         return streamList.firstOrNull()
     }
 
+    private fun streamQualityRank(quality: String): Int {
+        val q = quality.lowercase()
+        return when {
+            q.contains("4k") || q.contains("2160") -> 2160
+            q.contains("1080") -> 1080
+            q.contains("720") -> 720
+            q.contains("480") -> 480
+            q.contains("360") -> 360
+            else -> q.filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
+    }
+
+    fun filterDownloadableStreams(streamList: List<com.example.data.model.StreamItem>): List<com.example.data.model.StreamItem> {
+        return streamList
+            .filter { stream ->
+                stream.url.isNotBlank() &&
+                    !stream.url.contains("b164fbfb4347792950bdfbfb563d39d9.mp4") &&
+                    !stream.quality.equals("Auto", ignoreCase = true)
+            }
+            .distinctBy { it.quality.trim().lowercase() }
+            .sortedByDescending { streamQualityRank(it.quality) }
+    }
+
     fun selectHighestQualityStream(streamList: List<com.example.data.model.StreamItem>): com.example.data.model.StreamItem? {
         if (streamList.isEmpty()) return null
         return streamList.maxByOrNull { stream ->
-            val q = stream.quality.lowercase()
-            when {
-                q.contains("4k") || q.contains("2160") -> 2160
-                q.contains("1080") -> 1080
-                q.contains("720") -> 720
-                q.contains("480") -> 480
-                q.contains("360") -> 360
-                else -> q.filter { it.isDigit() }.toIntOrNull() ?: 0
-            }
+            streamQualityRank(stream.quality)
         } ?: streamList.firstOrNull()
     }
 
@@ -213,6 +228,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     var isPlaybackLoading by mutableStateOf(false)
     var mediaDurationMs by mutableStateOf(0L)
     var isLiveTvPlaying by mutableStateOf(false)
+
+    // Download Quality Picker State
+    var downloadQualitiesList by mutableStateOf<List<StreamItem>>(emptyList())
+    var isFetchingDownloadQualities by mutableStateOf(false)
+    var downloadQualityError by mutableStateOf<String?>(null)
+    private var fetchDownloadQualitiesJob: kotlinx.coroutines.Job? = null
 
 
     // Data lists
@@ -2594,43 +2615,81 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         return emptyList()
     }
 
+    private suspend fun resolveMoviePlayInfo(subject: MovieSubject): PlayInfo {
+        val existingPlayInfo = if (selectedSubject?.id == subject.id && playInfo != null) playInfo else null
+        if (existingPlayInfo != null) return existingPlayInfo
+
+        var targetSubject = subject
+        if (subject.id.startsWith("tmdb_") && !isAniFam) {
+            val searchResults = repository.search(subject.name)
+            val matched = searchResults.firstOrNull {
+                it.name.equals(subject.name, ignoreCase = true)
+            } ?: searchResults.firstOrNull {
+                it.name.contains(subject.name, ignoreCase = true) || subject.name.contains(it.name, ignoreCase = true)
+            } ?: searchResults.firstOrNull()
+            if (matched != null) {
+                val fullDetail = repository.getDetail(matched.id)
+                if (fullDetail != null) {
+                    targetSubject = fullDetail
+                }
+            }
+        }
+        val resId = selectedResource?.resourceId
+        val downloadResId = selectedResource?.resourceId?.ifBlank { null } ?: "sub"
+        return repository.getPlayInfo(
+            targetSubject.id,
+            0,
+            0,
+            quality = defaultStreamQuality,
+            resourceId = if (isAniFam) downloadResId else resId
+        )
+    }
+
+    fun fetchMovieDownloadQualities(subject: MovieSubject) {
+        fetchDownloadQualitiesJob?.cancel()
+        downloadQualitiesList = emptyList()
+        downloadQualityError = null
+        isFetchingDownloadQualities = true
+
+        fetchDownloadQualitiesJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val playInfoResult = resolveMoviePlayInfo(subject)
+                val filtered = filterDownloadableStreams(playInfoResult.streamList)
+                withContext(Dispatchers.Main) {
+                    downloadQualitiesList = filtered
+                    downloadQualityError = if (filtered.isEmpty()) "No downloadable streams found" else null
+                    isFetchingDownloadQualities = false
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    downloadQualitiesList = emptyList()
+                    downloadQualityError = "Failed to fetch qualities: ${e.message}"
+                    isFetchingDownloadQualities = false
+                }
+            }
+        }
+    }
+
     fun downloadMovieDirect(
         context: android.content.Context,
-        subject: MovieSubject
+        subject: MovieSubject,
+        targetQuality: String? = null
     ) {
         safeToast(context, "Download started...", Toast.LENGTH_SHORT)
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val existingPlayInfo = if (selectedSubject?.id == subject.id && playInfo != null) playInfo else null
-                val playInfoResult = existingPlayInfo ?: run {
-                    var targetSubject = subject
-                    if (subject.id.startsWith("tmdb_") && !isAniFam) {
-                        val searchResults = repository.search(subject.name)
-                        val matched = searchResults.firstOrNull { 
-                            it.name.equals(subject.name, ignoreCase = true)
-                        } ?: searchResults.firstOrNull {
-                            it.name.contains(subject.name, ignoreCase = true) || subject.name.contains(it.name, ignoreCase = true)
-                        } ?: searchResults.firstOrNull()
-                        if (matched != null) {
-                            val fullDetail = repository.getDetail(matched.id)
-                            if (fullDetail != null) {
-                                targetSubject = fullDetail
-                            }
-                        }
-                    }
-                    val resId = selectedResource?.resourceId
-                    val downloadResId = selectedResource?.resourceId?.ifBlank { null } ?: "sub"
-                    repository.getPlayInfo(
-                        targetSubject.id,
-                        0,
-                        0,
-                        quality = defaultStreamQuality,
-                        resourceId = if (isAniFam) downloadResId else resId
-                    )
-                }
+                val playInfoResult = resolveMoviePlayInfo(subject)
 
                 val bestStream = selectHighestQualityStream(playInfoResult.streamList)
-                val targetStream = if (isAniFam) (selectedStream ?: bestStream) else (bestStream ?: selectedStream) ?: playInfoResult.streamList.firstOrNull()
+                val targetStream = if (targetQuality != null) {
+                    selectStreamByPreference(playInfoResult.streamList, targetQuality) ?: bestStream
+                } else if (isAniFam) {
+                    selectedStream ?: bestStream
+                } else {
+                    bestStream ?: selectedStream
+                } ?: playInfoResult.streamList.firstOrNull()
                 val dlUrl = targetStream?.url?.takeIf { it.isNotEmpty() && !it.contains("b164fbfb4347792950bdfbfb563d39d9.mp4") } ?: ""
 
                 if (dlUrl.isEmpty()) {
@@ -2641,7 +2700,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 val safeTitle = subject.name
                 val cookies = targetStream?.cookie ?: ""
                 val resolvedSubs = resolveBestSubtitles(subject, 0, 0, playInfoResult.subTitleList)
-                startDownload(context, subject, safeTitle, dlUrl, cookies, resolvedSubs)
+                startDownload(context, subject, safeTitle, dlUrl, cookies, resolvedSubs, targetQuality = targetQuality)
             } catch (e: Exception) {
                 safeToast(context, "Download failed: ${e.message}")
             }
@@ -2691,7 +2750,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         safeTitle: String,
         streamUrl: String,
         cookies: String = "",
-        subtitles: List<com.example.data.model.SubtitleItem> = emptyList()
+        subtitles: List<com.example.data.model.SubtitleItem> = emptyList(),
+        targetQuality: String? = null
     ) {
         val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
         val isAniFamStream = isAniFam ||
@@ -2705,7 +2765,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 streamUrl.contains("anipixcdn", ignoreCase = true)
 
         if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
-            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles)
+            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, targetQuality = targetQuality)
         } else {
             val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
             val epDir = getEpisodeStorageDir(context, safeShowName, cleanTitle)
@@ -2723,7 +2783,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         safeTitle: String,
         m3u8Url: String,
         cookies: String = "",
-        subtitles: List<com.example.data.model.SubtitleItem> = emptyList()
+        subtitles: List<com.example.data.model.SubtitleItem> = emptyList(),
+        targetQuality: String? = null
     ) {
         val downloadId = System.currentTimeMillis()
         val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
@@ -2857,7 +2918,47 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 var mediaContent = m3u8Content
                 if (m3u8Content.contains("#EXT-X-STREAM-INF")) {
                     val lines = m3u8Content.lines()
-                    val variantUri = lines.firstOrNull { it.trim().isNotEmpty() && !it.startsWith("#") }
+                    data class HlsVariant(val height: Int?, val uri: String)
+                    val variants = mutableListOf<HlsVariant>()
+                    val resRegex = Regex("""RESOLUTION=\d+x(\d+)""", RegexOption.IGNORE_CASE)
+                    var i = 0
+                    while (i < lines.size) {
+                        val line = lines[i].trim()
+                        if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                            val height = resRegex.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                            var j = i + 1
+                            var variantUri: String? = null
+                            while (j < lines.size) {
+                                val nextLine = lines[j].trim()
+                                if (nextLine.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) break
+                                if (nextLine.isNotEmpty() && !nextLine.startsWith("#")) {
+                                    variantUri = nextLine
+                                    break
+                                }
+                                j++
+                            }
+                            if (variantUri != null) {
+                                variants.add(HlsVariant(height, variantUri))
+                            }
+                            i = j
+                        } else {
+                            i++
+                        }
+                    }
+
+                    val targetHeight = targetQuality?.filter { it.isDigit() }?.toIntOrNull()
+                    val selectedVariant = when {
+                        targetHeight != null && variants.any { it.height != null } -> {
+                            variants.firstOrNull { it.height == targetHeight }
+                                ?: variants.filter { it.height != null }
+                                    .minByOrNull { kotlin.math.abs((it.height ?: 0) - targetHeight) }
+                        }
+                        targetQuality.equals("Highest", ignoreCase = true) && variants.any { it.height != null } -> {
+                            variants.maxByOrNull { it.height ?: 0 }
+                        }
+                        else -> variants.firstOrNull()
+                    }
+                    val variantUri = selectedVariant?.uri ?: lines.firstOrNull { it.trim().isNotEmpty() && !it.startsWith("#") }
                     if (variantUri != null) {
                         val trimmed = variantUri.trim()
                         mediaUrl = try {
@@ -3020,7 +3121,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                         val safeTitle = "${subject.name} S${ep.seasonNumber}E${ep.episodeNumber.toString().padStart(2, '0')}"
                         val cookies = stream?.cookie ?: ""
                         val resolvedSubs = resolveBestSubtitles(subject, ep.seasonNumber, ep.episodeNumber, playInfoResult.subTitleList)
-                        startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs)
+                        startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs, targetQuality = targetQuality)
                         queuedCount++
                         withContext(Dispatchers.Main) {
                             onProgressUpdate?.invoke(queuedCount, episodes.size)
