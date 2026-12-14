@@ -52,6 +52,7 @@ import com.example.ui.viewmodel.MovieViewModel
 import com.example.R
 import android.widget.Toast
 import androidx.compose.ui.text.style.TextAlign
+import java.util.Locale
 
 fun Modifier.shimmerEffect(): Modifier = composed {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -517,7 +518,7 @@ fun DownloadQualityPickerSheet(
                 else -> {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         qualities.forEach { stream ->
-                            val sizeLabel = stream.size.trim()
+                            val sizeLabel = formatStreamSizeLabel(stream.size)
                             val showSize = sizeLabel.isNotBlank() &&
                                 !sizeLabel.equals(stream.quality, ignoreCase = true) &&
                                 !sizeLabel.equals("Auto", ignoreCase = true)
@@ -567,6 +568,27 @@ fun DownloadQualityPickerSheet(
                 }
             }
         }
+    }
+}
+
+/**
+ * Formats a numeric byte string (e.g., "1221655803") into a human-readable size
+ * (e.g., "1.14 GB", "472 MB"), returning non-numeric labels (e.g., "720p HD") as-is.
+ */
+internal fun formatStreamSizeLabel(rawSize: String): String {
+    val trimmed = rawSize.trim()
+    if (trimmed.isEmpty() || !trimmed.all { it.isDigit() }) return trimmed
+    val bytes = trimmed.toLongOrNull() ?: return trimmed
+    if (bytes <= 0L) return ""
+
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    val gb = mb * 1024.0
+    return when {
+        bytes >= gb -> String.format(Locale.US, "%.2f GB", bytes / gb)
+        bytes >= mb -> String.format(Locale.US, "%.0f MB", bytes / mb)
+        bytes >= kb -> String.format(Locale.US, "%.0f KB", bytes / kb)
+        else -> "$bytes B"
     }
 }
 
