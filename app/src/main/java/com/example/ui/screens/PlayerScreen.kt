@@ -59,6 +59,7 @@ import com.example.data.model.MovieSubject
 import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
 import com.example.ui.theme.*
+import com.example.ui.components.DownloadQualityPickerSheet
 import com.example.ui.components.SupportUnlockDialog
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.ActiveDownload
@@ -292,6 +293,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     var activeSheet by remember { mutableStateOf<String?>(null) }
+    var showPlayerDownloadQualitySheet by remember { mutableStateOf(false) }
     var isDownloadSelectionMode by remember { mutableStateOf(false) }
     var selectedDownloadQuality by remember { mutableStateOf(viewModel.defaultDownloadQuality.ifEmpty { "1080p" }) }
     val selectedDownloadEpisodes = remember { androidx.compose.runtime.mutableStateListOf<com.example.data.model.Episode>() }
@@ -2063,16 +2065,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         }
 
                                         IconButton(onClick = {
-                                            val safeTitle = if (subject.isTvShow) {
-                                                "${subject.name} S${viewModel.selectedSeason}E${viewModel.currentEpisode?.episodeNumber}"
-                                            } else {
-                                                subject.name
-                                            }
-                                            val bestStream = viewModel.playInfo?.streamList?.let { viewModel.selectHighestQualityStream(it) }
-                                            val targetStream = if (viewModel.isAniFam) (viewModel.selectedStream ?: bestStream) else (bestStream ?: viewModel.selectedStream)
-                                            val dlUrl = targetStream?.url?.takeIf { it.isNotEmpty() && !it.contains("b164fbfb4347792950bdfbfb563d39d9.mp4") } ?: streamUrl
-                                            val cookies = targetStream?.cookie ?: viewModel.selectedStream?.cookie ?: ""
-                                            viewModel.startDownload(context, subject, safeTitle, dlUrl, cookies, viewModel.playInfo?.subTitleList ?: emptyList())
+                                            showPlayerDownloadQualitySheet = true
                                         }) {
                                             Icon(
                                                 Icons.Filled.Download,
@@ -2683,43 +2676,411 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             .padding(horizontal = 16.dp, vertical = 16.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
-                        // 1. Title, Current Episode & Watchlist Header
-                        Row(
+                        var showInfoExpanded by remember(subject.id) { mutableStateOf(false) }
+                        var showAllEpisodesGrid by remember(subject.id, viewModel.selectedSeason) { mutableStateOf(false) }
+                        BackHandler(enabled = showInfoExpanded || showAllEpisodesGrid) {
+                            when {
+                                showInfoExpanded -> showInfoExpanded = false
+                                showAllEpisodesGrid -> showAllEpisodesGrid = false
+                            }
+                        }
+
+                        if (showInfoExpanded) {
+                            // MovieBox-style "More details" panel
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "More details",
+                                    color = TextPrimary,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(
+                                    onClick = { showInfoExpanded = false },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Close details",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 20.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                coil.compose.AsyncImage(
+                                    model = com.example.util.ImageOptimizer.getOptimalUrl(subject.poster, 240),
+                                    contentDescription = subject.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(78.dp)
+                                        .height(110.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ObsidianCard)
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = subject.name,
+                                        color = TextPrimary,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    val detailMeta = buildList {
+                                        if (!subject.year.isNullOrBlank() && subject.year != "Not available") add(subject.year)
+                                        subject.genres.take(2).forEach { if (it.isNotBlank()) add(it) }
+                                        if (subject.isTvShow && viewModel.seasonsList.isNotEmpty()) {
+                                            val sc = viewModel.seasonsList.size
+                                            add("$sc ${if (sc == 1) "season" else "seasons"}")
+                                        } else if (!subject.duration.isNullOrBlank() && subject.duration != "Not available") {
+                                            add(subject.duration)
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (!subject.rating.isNullOrBlank() && subject.rating != "Not available" && subject.rating != "0" && subject.rating != "0.0") {
+                                            Text(
+                                                text = "★ ${subject.rating}",
+                                                color = Color(0xFFFACC15),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        if (detailMeta.isNotEmpty()) {
+                                            Text(
+                                                text = detailMeta.joinToString(" | "),
+                                                color = TextSecondary,
+                                                fontSize = 12.sp,
+                                                lineHeight = 17.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (subject.description.isNotBlank()) {
+                                Text(
+                                    text = "Info",
+                                    color = TextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                Text(
+                                    text = subject.description,
+                                    color = TextSecondary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    modifier = Modifier.padding(bottom = 22.dp)
+                                )
+                            }
+
+                            if (subject.cast.isNotEmpty()) {
+                                Text(
+                                    text = "Starring (${subject.cast.size})",
+                                    color = TextPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(bottom = 12.dp)
+                                )
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    subject.cast.chunked(4).forEach { rowCast ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            rowCast.forEach { member ->
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(0.75f)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(Color(0xFF222227))
+                                                    ) {
+                                                        if (member.avatar.isNotBlank()) {
+                                                            coil.compose.AsyncImage(
+                                                                model = com.example.util.ImageOptimizer.getOptimalUrl(member.avatar, 240),
+                                                                contentDescription = member.name,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        }
+                                                    }
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = member.name,
+                                                        color = TextPrimary,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (member.role.isNotBlank()) {
+                                                        Text(
+                                                            text = member.role,
+                                                            color = TextSecondary,
+                                                            fontSize = 11.sp,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (rowCast.size < 4) {
+                                                Spacer(modifier = Modifier.weight((4 - rowCast.size).toFloat()))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (showAllEpisodesGrid && subject.isTvShow) {
+                            // MovieBox-style dedicated "All Episodes" panel
+                            val allEps = viewModel.episodesList
+                            val pageSz = 50
+                            val needsPaging = allEps.size > pageSz
+                            val numPages = if (needsPaging) ((allEps.size + pageSz - 1) / pageSz) else 1
+                            var gridPage by remember(subject.id, viewModel.selectedSeason, allEps.size) { mutableIntStateOf(0) }
+                            val safeGridPage = gridPage.coerceIn(0, (numPages - 1).coerceAtLeast(0))
+                            val gridEpisodes = if (needsPaging) {
+                                val start = safeGridPage * pageSz
+                                val end = minOf(start + pageSz, allEps.size)
+                                allEps.subList(start, end)
+                            } else {
+                                allEps
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (viewModel.seasonsList.size > 1) {
+                                            activeSheet = "season"
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.Transparent,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(36.dp)
+                                ) {
+                                    Text(
+                                        text = "Season ${viewModel.selectedSeason.toString().padStart(2, '0')}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (viewModel.seasonsList.size > 1) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("⌄", fontSize = 14.sp)
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { showAllEpisodesGrid = false },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Close All Episodes",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            if (needsPaging) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp)
+                                ) {
+                                    items(numPages) { pageIdx ->
+                                        val start = pageIdx * pageSz
+                                        val end = minOf(start + pageSz, allEps.size)
+                                        val firstNum = allEps[start].episodeNumber
+                                        val lastNum = allEps[end - 1].episodeNumber
+                                        val isSelectedPage = safeGridPage == pageIdx
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isSelectedPage) Color(0xFF115E59) else Color(0xFF26262A))
+                                                .then(
+                                                    if (isSelectedPage) Modifier.border(1.dp, Color(0xFF2DD4BF), RoundedCornerShape(8.dp)) else Modifier
+                                                )
+                                                .clickable { gridPage = pageIdx }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$firstNum–$lastNum",
+                                                color = if (isSelectedPage) Color(0xFF2DD4BF) else Color(0xFF9CA3AF),
+                                                fontWeight = if (isSelectedPage) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            val historyEntriesGrid by viewModel.historyList.collectAsState()
+                            val cleanSubIdGrid = subject.id.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_").removePrefix("mxplayer_")
+                            val epProgressMapGrid = remember(historyEntriesGrid, subject.id) {
+                                val map = mutableMapOf<Pair<Int, Int>, Float>()
+                                for (h in historyEntriesGrid) {
+                                    if (h.isTvShow && (h.subjectId == subject.id || h.subjectId == cleanSubIdGrid || h.id.contains("_${cleanSubIdGrid}_S"))) {
+                                        val frac = if (h.totalTime > 0L) (h.seeTime.toFloat() / h.totalTime.toFloat()).coerceIn(0f, 1f) else if (h.seeTime > 5000L) 0.25f else 0f
+                                        if (frac > 0f) {
+                                            val key = Pair(h.season, h.episode)
+                                            val prev = map[key] ?: 0f
+                                            if (frac > prev) map[key] = frac
+                                        }
+                                    }
+                                }
+                                map
+                            }
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 24.dp)
+                            ) {
+                                gridEpisodes.chunked(6).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowItems.forEach { ep ->
+                                            val isCurrentEp = viewModel.currentEpisode?.episodeId == ep.episodeId
+                                            val epProgress = epProgressMapGrid[Pair(ep.seasonNumber, ep.episodeNumber)] ?: 0f
+                                            Card(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(44.dp)
+                                                    .clickable { viewModel.selectEpisode(ep) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                colors = CardDefaults.cardColors(
+                                                    containerColor = if (isCurrentEp) Color(0xFF115E59) else Color(0xFF222227)
+                                                )
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = ep.episodeNumber.toString().padStart(2, '0'),
+                                                        color = if (isCurrentEp) Color(0xFF2DD4BF) else Color.White,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.sp
+                                                    )
+                                                    if (!isCurrentEp && epProgress > 0f) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomStart)
+                                                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                                                .fillMaxWidth(epProgress.coerceIn(0.18f, 1f))
+                                                                .height(2.5.dp)
+                                                                .clip(RoundedCornerShape(2.dp))
+                                                                .background(if (epProgress >= 0.85f) Color(0xFF2DD4BF) else CinematicRed)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (rowItems.size < 6) {
+                                            Spacer(modifier = Modifier.weight((6 - rowItems.size).toFloat()))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                        // 1. Title + Info > and Metadata Row
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
+                                .padding(bottom = 12.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
                                     text = subject.name,
                                     color = TextPrimary,
-                                    fontSize = 18.sp,
+                                    fontSize = 19.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                val curEp = viewModel.currentEpisode
-                                val epLabel = if (curEp != null) {
-                                    val sStr = viewModel.selectedSeason.toString().padStart(2, '0')
-                                    val eStr = curEp.episodeNumber.toString().padStart(2, '0')
-                                    val cleanEpTitle = curEp.title.trim().takeIf {
-                                        it.isNotEmpty() && !it.equals("Episode ${curEp.episodeNumber}", ignoreCase = true)
-                                    }
-                                    if (cleanEpTitle != null) "S$sStr • E$eStr — $cleanEpTitle" else "S$sStr • E$eStr"
-                                } else ""
-                                val metaParts = buildList {
-                                    if (epLabel.isNotEmpty()) add(epLabel)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Info ›",
+                                    color = TextSecondary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { showInfoExpanded = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val curEp = viewModel.currentEpisode
+                            val epLabel = if (curEp != null) {
+                                val sStr = viewModel.selectedSeason.toString().padStart(2, '0')
+                                val eStr = curEp.episodeNumber.toString().padStart(2, '0')
+                                "S$sStr • E$eStr"
+                            } else ""
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!subject.rating.isNullOrBlank() && subject.rating != "Not available" && subject.rating != "0" && subject.rating != "0.0") {
+                                    Text(
+                                        text = "★ ${subject.rating}",
+                                        color = Color(0xFFFACC15),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                val restMeta = buildList {
                                     if (!subject.year.isNullOrBlank() && subject.year != "Not available") add(subject.year)
-                                    if (!subject.rating.isNullOrBlank() && subject.rating != "Not available" && subject.rating != "0" && subject.rating != "0.0") {
-                                        add("★ ${subject.rating}")
+                                    if (epLabel.isNotEmpty()) add(epLabel)
+                                    if (subject.isTvShow && viewModel.seasonsList.isNotEmpty()) {
+                                        val sc = viewModel.seasonsList.size
+                                        add("$sc ${if (sc == 1) "season" else "seasons"}")
                                     }
                                 }
-                                if (metaParts.isNotEmpty()) {
+                                if (restMeta.isNotEmpty()) {
                                     Text(
-                                        text = metaParts.joinToString("  •  "),
+                                        text = restMeta.joinToString("  |  "),
                                         color = TextSecondary,
                                         fontSize = 12.sp,
                                         maxLines = 1,
@@ -2727,33 +3088,121 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     )
                                 }
                             }
-                            IconButton(
+                        }
+
+                        // 2. Action Pills Row: + Add to list, Share, Download
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp)
+                        ) {
+                            Button(
                                 onClick = { viewModel.toggleFavorite(subject) },
-                                modifier = Modifier.size(36.dp)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isFavWatch) Color(0xFF115E59) else Color(0xFF222227)
+                                ),
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = if (isFavWatch) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                    contentDescription = "Watchlist",
-                                    tint = if (isFavWatch) CinematicRed else TextPrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    imageVector = if (isFavWatch) Icons.Filled.Check else Icons.Filled.Add,
+                                    contentDescription = "Add to list",
+                                    tint = if (isFavWatch) Color(0xFF2DD4BF) else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isFavWatch) "In list" else "Add to list",
+                                    color = if (isFavWatch) Color(0xFF2DD4BF) else Color.White,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Watching ${subject.name} on AnyFilm\nDownload AnyFilm: https://anyfilm.pages.dev/"
+                                        )
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share"))
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222227)),
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = "Share",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Share", color = Color.White, fontSize = 12.sp, maxLines = 1)
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (subject.isTvShow && viewModel.episodesList.isNotEmpty()) {
+                                        isDownloadSelectionMode = !isDownloadSelectionMode
+                                        selectedDownloadEpisodes.clear()
+                                    } else {
+                                        showPlayerDownloadQualitySheet = true
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isDownloadSelectionMode) Color(0xFF115E59) else Color(0xFF222227)
+                                ),
+                                shape = RoundedCornerShape(24.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = "Download",
+                                    tint = if (isDownloadSelectionMode) Color(0xFF2DD4BF) else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Download",
+                                    color = if (isDownloadSelectionMode) Color(0xFF2DD4BF) else Color.White,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
 
-                        // 2. Resource, Season and Inline Download Trigger
+                        // 3. Resources Header (no "Uploaded by" text) + Audio / Season dropdown pills
+                        Text(
+                            text = "Resources",
+                            color = TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(bottom = 16.dp)
+                                .padding(bottom = 14.dp)
                         ) {
                             // Resource trigger button
                             if (effectiveDetectors.isNotEmpty()) {
                                 Button(
                                     onClick = { activeSheet = "language" },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2D30)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222227)),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
@@ -2770,7 +3219,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             if (subject.isTvShow && viewModel.seasonsList.isNotEmpty() && !viewModel.isAniFam) {
                                 Button(
                                     onClick = { activeSheet = "season" },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2D30)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222227)),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
@@ -2789,7 +3238,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     .removePrefix("Auto (").removeSuffix(")")
                                 Button(
                                     onClick = { activeSheet = "quality" },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2D30)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF222227)),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
@@ -2797,35 +3246,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         text = "$activeAudioLabel ▾",
                                         color = Color.White,
                                         fontSize = 13.sp
-                                    )
-                                }
-                            }
-
-
-                            // Download button (kept in action row; Cancel sits in Episodes header during selection mode)
-                            if (subject.isTvShow && viewModel.episodesList.isNotEmpty() && !isDownloadSelectionMode) {
-                                Button(
-                                    onClick = {
-                                        isDownloadSelectionMode = true
-                                        selectedDownloadEpisodes.clear()
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2D2D30)),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Download,
-                                        contentDescription = "Download multiple episodes",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Download",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        softWrap = false
                                     )
                                 }
                             }
@@ -3125,45 +3545,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                         }
 
                         if (subject.isTvShow) {
-                            if (subject.description.isNotBlank()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 14.dp)
-                                        .then(
-                                            if (isDescOverflowing || isDescExpanded) {
-                                                Modifier.clickable { isDescExpanded = !isDescExpanded }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                ) {
-                                    Text(
-                                        text = subject.description,
-                                        color = TextSecondary,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp,
-                                        maxLines = if (isDescExpanded) Int.MAX_VALUE else 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        onTextLayout = { result ->
-                                            if (!isDescExpanded) {
-                                                isDescOverflowing = result.hasVisualOverflow
-                                            }
-                                        }
-                                    )
-                                    if (isDescOverflowing || isDescExpanded) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = if (isDescExpanded) "Less" else "More",
-                                            color = CinematicRed,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (viewModel.episodesList.isNotEmpty()) {
+                            if (isDownloadSelectionMode && viewModel.episodesList.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -3172,29 +3554,27 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Episodes (${viewModel.episodesList.size})",
+                                        text = "Select Episodes (${selectedDownloadEpisodes.size})",
                                         color = TextPrimary,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    if (isDownloadSelectionMode) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF3B1818))
-                                                .clickable {
-                                                    isDownloadSelectionMode = false
-                                                    selectedDownloadEpisodes.clear()
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 5.dp)
-                                        ) {
-                                            Text(
-                                                text = "Cancel",
-                                                color = Color(0xFFEF4444),
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF3B1818))
+                                            .clickable {
+                                                isDownloadSelectionMode = false
+                                                selectedDownloadEpisodes.clear()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = "Cancel",
+                                            color = Color(0xFFEF4444),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                             }
@@ -3362,56 +3742,57 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     }
                                     map
                                 }
-                                val chunkedEp = displayedEpisodes.chunked(4)
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 20.dp)
                                 ) {
-                                    chunkedEp.forEach { rowItems ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    item {
+                                        Card(
+                                            modifier = Modifier
+                                                .width(56.dp)
+                                                .height(46.dp)
+                                                .clickable { showAllEpisodesGrid = true },
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = CardDefaults.cardColors(containerColor = Color(0xFF222227))
                                         ) {
-                                            rowItems.forEach { ep ->
-                                                val isCurrentEp = viewModel.currentEpisode?.episodeId == ep.episodeId
-                                                val epProgress = epProgressMap[Pair(ep.seasonNumber, ep.episodeNumber)] ?: 0f
-                                                Card(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(48.dp)
-                                                        .clickable { viewModel.selectEpisode(ep) },
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    colors = CardDefaults.cardColors(
-                                                        containerColor = if (isCurrentEp) Color(0xFF115E59) else Color(0xFF2E2E30)
-                                                    )
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier.fillMaxSize(),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text(
-                                                            text = ep.episodeNumber.toString().padStart(2, '0'),
-                                                            color = if (isCurrentEp) Color(0xFF2DD4BF) else Color.White,
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 14.sp
-                                                        )
-                                                        if (!isCurrentEp && epProgress > 0f) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.BottomStart)
-                                                                    .padding(horizontal = 6.dp, vertical = 3.dp)
-                                                                    .fillMaxWidth(epProgress.coerceIn(0.18f, 1f))
-                                                                    .height(2.5.dp)
-                                                                    .clip(RoundedCornerShape(2.dp))
-                                                                    .background(if (epProgress >= 0.85f) Color(0xFF2DD4BF) else CinematicRed)
-                                                            )
-                                                        }
-                                                    }
-                                                }
+                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Text("All", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                             }
-                                            // Handle odd items padding
-                                            if (rowItems.size < 4) {
-                                                Spacer(modifier = Modifier.weight((4 - rowItems.size).toFloat()))
+                                        }
+                                    }
+                                    items(displayedEpisodes, key = { it.episodeId }) { ep ->
+                                        val isCurrentEp = viewModel.currentEpisode?.episodeId == ep.episodeId
+                                        val epProgress = epProgressMap[Pair(ep.seasonNumber, ep.episodeNumber)] ?: 0f
+                                        Card(
+                                            modifier = Modifier
+                                                .width(56.dp)
+                                                .height(46.dp)
+                                                .clickable { viewModel.selectEpisode(ep) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = if (isCurrentEp) Color(0xFF115E59) else Color(0xFF222227)
+                                            )
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = ep.episodeNumber.toString().padStart(2, '0'),
+                                                    color = if (isCurrentEp) Color(0xFF2DD4BF) else Color.White,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp
+                                                )
+                                                if (!isCurrentEp && epProgress > 0f) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomStart)
+                                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                                            .fillMaxWidth(epProgress.coerceIn(0.18f, 1f))
+                                                            .height(2.5.dp)
+                                                            .clip(RoundedCornerShape(2.dp))
+                                                            .background(if (epProgress >= 0.85f) Color(0xFF2DD4BF) else CinematicRed)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -3445,6 +3826,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                     }
                                 }
                             }
+                        }
                         }
                         if (isDownloadSelectionMode && subject.isTvShow) {
                             Spacer(modifier = Modifier.height(92.dp))
@@ -4061,6 +4443,40 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 }
+    if (showPlayerDownloadQualitySheet) {
+        val playerDownloadQualities = remember(playInfo.streamList) {
+            viewModel.filterDownloadableStreams(playInfo.streamList)
+        }
+        val downloadTitle = if (subject.isTvShow) {
+            "${subject.name} S${viewModel.selectedSeason}E${viewModel.currentEpisode?.episodeNumber}"
+        } else {
+            subject.name
+        }
+        DownloadQualityPickerSheet(
+            title = "Select Download Quality",
+            subtitle = downloadTitle,
+            qualities = playerDownloadQualities,
+            isLoading = false,
+            errorMessage = "No downloadable qualities available",
+            onSelectQuality = { selectedItem ->
+                showPlayerDownloadQualitySheet = false
+                val dlUrl = selectedItem.url.takeIf {
+                    it.isNotEmpty() && !it.contains("b164fbfb4347792950bdfbfb563d39d9.mp4")
+                } ?: streamUrl
+                val cookies = selectedItem.cookie.ifEmpty { viewModel.selectedStream?.cookie ?: "" }
+                viewModel.startDownload(
+                    context,
+                    subject,
+                    downloadTitle,
+                    dlUrl,
+                    cookies,
+                    playInfo.subTitleList,
+                    targetQuality = selectedItem.quality
+                )
+            },
+            onDismiss = { showPlayerDownloadQualitySheet = false }
+        )
+    }
 }
 
 

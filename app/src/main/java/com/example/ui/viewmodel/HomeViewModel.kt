@@ -399,7 +399,43 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun getRankingListForSection(section: CategorySection): List<MovieSubject> {
+    suspend fun getPlaylistContentForSection(section: CategorySection): List<MovieSubject> {
+        val uri = try { Uri.parse(section.deepLink) } catch (_: Exception) { null }
+        val label = uri?.getQueryParameter("label") ?: ""
+        val category = uri?.getQueryParameter("category") ?: ""
+        val recType = uri?.getQueryParameter("recType") ?: ""
+        val topIds = uri?.getQueryParameter("topIds") ?: ""
+        val tabId = uri?.getQueryParameter("tabId")?.toIntOrNull() ?: selectedCategoryTab
+        val fullList = repository.getPlaylistContent(
+            label = label,
+            category = category,
+            recType = recType,
+            topIds = topIds,
+            tabId = tabId,
+            page = 1,
+            perPage = 50
+        )
+        return if (fullList.isNotEmpty()) fullList else section.items
+    }
+
+    suspend fun getGenreTopForSection(section: CategorySection): List<MovieSubject> {
+        val catType = when {
+            section.deepLink.contains("categoryType=") -> section.deepLink.substringAfter("categoryType=").substringBefore("&")
+            section.deepLink.contains("category=") -> section.deepLink.substringAfter("category=").substringBefore("&")
+            else -> ""
+        }
+        if (catType.isBlank()) return section.items
+        val fullList = repository.getGenreTop(type = catType, page = 1, perPage = 50)
+        return if (fullList.isNotEmpty()) fullList else section.items
+    }
+
+    suspend fun getRankingListForSection(section: CategorySection): List<MovieSubject> =
+        getRankingListWithCategoriesForSection(section).first
+
+    suspend fun getRankingListWithCategoriesForSection(
+        section: CategorySection,
+        categoryTypeOverride: String? = null
+    ): Pair<List<MovieSubject>, List<com.example.data.model.RankingCategory>> {
         val tabId = if (section.deepLink.contains("tabId=")) {
             section.deepLink.substringAfter("tabId=").substringBefore("&").toIntOrNull() ?: selectedCategoryTab
         } else {
@@ -412,20 +448,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             null
         }
-        val catType = if (section.deepLink.contains("category=")) {
+        val catType = categoryTypeOverride ?: if (section.deepLink.contains("category=")) {
             section.deepLink.substringAfter("category=").substringBefore("&")
         } else if (section.deepLink.contains("categoryType=")) {
             section.deepLink.substringAfter("categoryType=").substringBefore("&")
         } else {
             "all"
         }
-        val fullList = repository.getRankingList(
+        val (fullList, cats) = repository.getRankingListWithCategories(
             tabId = tabId,
             categoryType = catType.ifEmpty { "all" },
             rankingListId = rankingId,
             perPage = 100
         )
-        return if (fullList.isNotEmpty()) fullList else section.items
+        val items = if (fullList.isNotEmpty()) fullList else if (categoryTypeOverride == null) section.items else emptyList()
+        return Pair(items, cats)
     }
 
     suspend fun getAniFamBrowseForSection(section: CategorySection, page: Int = 1): List<MovieSubject> {

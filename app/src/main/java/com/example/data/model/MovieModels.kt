@@ -117,10 +117,17 @@ data class CategorySection(
 )
 
 @JsonClass(generateAdapter = true)
+data class RankingCategory(
+    val name: String = "",
+    val type: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class HomeListData(
     val list: List<MovieSubject> = emptyList(),
     val items: List<MovieSubject> = emptyList(),
-    val sections: List<CategorySection> = emptyList()
+    val sections: List<CategorySection> = emptyList(),
+    val categories: List<RankingCategory> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)

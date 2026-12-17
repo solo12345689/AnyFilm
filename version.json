@@ -1,7 +1,7 @@
 {
-  "versionName": "4.8",
-  "versionCode": 13,
+  "versionName": "4.9",
+  "versionCode": 14,
   "forceUpdate": true,
-  "changelog": "• Add new MX Player provider\n• Add custom DNS (DNS over HTTPS) & speed test\n• Improve video player & controls\n• Add 18+ content warning\n• Add notifications for updates & new releases\n• Bug fixes & performance improvements",
-  "downloadUrl": "https://github.com/solo12345689/AnyFilm/releases/download/v4.8/AnyFilm.apk"
+  "changelog": "• Add Music provider\n• Fix MovieBox playback, Ranking & All sections\n• Add external download path & multi-quality download picker\n• Improve download pause/resume & cancel\n• Add PikaShow as OTT and move MX Player\n• Improve Watch Page, episode navigation, More details & subtitles\n• Improve Next button & search suggestions\n• Add 18+ filter & improve Live TV",
+  "downloadUrl": "https://github.com/solo12345689/AnyFilm/releases/download/v4.9/AnyFilm.apk"
 }

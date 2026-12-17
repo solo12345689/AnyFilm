@@ -540,6 +540,7 @@ fun SettingsScreen(
                                 Image(
                                     painter = painterResource(
                                         id = when {
+                                            viewModel.isMusic -> R.drawable.ic_provider_music
                                             viewModel.isMxPlayer -> R.drawable.ic_ott_mxplayer
                                             viewModel.isCastle -> R.drawable.ic_provider_castle
                                             viewModel.isAniFam -> R.drawable.ic_provider_anifam
@@ -561,6 +562,7 @@ fun SettingsScreen(
                                     )
                                     Text(
                                         text = when {
+                                            viewModel.isMusic -> "Music"
                                             viewModel.isMxPlayer -> "MX Player"
                                             viewModel.isCastle -> "Castle"
                                             viewModel.isAniFam -> "AniFam"
@@ -1775,7 +1777,8 @@ fun SettingsScreen(
                                 val providers = listOf(
                                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
                                     Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle)
+                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle),
+                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MUSIC, "Music", R.drawable.ic_provider_music)
                                 )
                                 providers.forEach { prov ->
                                     val isSelected = viewModel.activeProvider == prov.first

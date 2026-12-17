@@ -18,8 +18,8 @@ android {
     applicationId = "com.anyfilm.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 13
-    versionName = "4.8"
+    versionCode = 14
+    versionName = "4.9"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")
@@ -121,6 +121,7 @@ dependencies {
   "ksp"(libs.moshi.kotlin.codegen)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
+  implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.exoplayer.hls)
   implementation(libs.androidx.work.runtime.ktx)

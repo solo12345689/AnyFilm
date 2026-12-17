@@ -55,8 +55,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     private val pausedInAppDownloads = ConcurrentHashMap<Long, Boolean>()
     private val inAppPartFiles = ConcurrentHashMap<Long, File>()
     private val cancelledDownloadIds = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+    private val nextInAppDownloadId = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
     var isDownloadScanLoaded by mutableStateOf(false)
     var playingDownloadedFile by mutableStateOf<File?>(null)
+    var downloadQualitiesList by mutableStateOf<List<StreamItem>>(emptyList())
+    var isFetchingDownloadQualities by mutableStateOf(false)
+    var downloadQualityError by mutableStateOf<String?>(null)
+    private var fetchDownloadQualitiesJob: Job? = null
 
     var maxParallelDownloads by mutableStateOf(prefs.maxParallelDownloads)
         private set
@@ -389,18 +394,33 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         return streamList.firstOrNull()
     }
 
+    private fun streamQualityRank(quality: String): Int {
+        val q = quality.lowercase()
+        return when {
+            q.contains("4k") || q.contains("2160") -> 2160
+            q.contains("1080") -> 1080
+            q.contains("720") -> 720
+            q.contains("480") -> 480
+            q.contains("360") -> 360
+            else -> q.filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
+    }
+
+    fun filterDownloadableStreams(streamList: List<StreamItem>): List<StreamItem> {
+        val usable = streamList.filter { isUsableStreamUrl(it.url) }
+        val explicit = usable
+            .filter { !it.quality.equals("Auto", ignoreCase = true) }
+            .distinctBy { it.quality.trim().lowercase() }
+            .sortedByDescending { streamQualityRank(it.quality) }
+        return explicit.ifEmpty {
+            usable.distinctBy { it.quality.trim().lowercase() }
+        }
+    }
+
     fun selectHighestQualityStream(streamList: List<StreamItem>): StreamItem? {
         if (streamList.isEmpty()) return null
         return streamList.maxByOrNull { stream ->
-            val q = stream.quality.lowercase()
-            when {
-                q.contains("4k") || q.contains("2160") -> 2160
-                q.contains("1080") -> 1080
-                q.contains("720") -> 720
-                q.contains("480") -> 480
-                q.contains("360") -> 360
-                else -> q.filter { it.isDigit() }.toIntOrNull() ?: 0
-            }
+            streamQualityRank(stream.quality)
         } ?: streamList.firstOrNull()
     }
 
@@ -446,6 +466,75 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         return if (fallback.streamList.any { isUsableStreamUrl(it.url) }) fallback else primary
     }
 
+    private suspend fun resolveMoviePlayInfoForDownload(
+        subject: MovieSubject,
+        selectedSubject: MovieSubject?,
+        currentPlayInfo: PlayInfo?,
+        selectedResource: ResourceDetector?,
+        defaultStreamQuality: String,
+        isAniFam: Boolean
+    ): PlayInfo {
+        val existingPlayInfo = if (
+            selectedSubject?.id == subject.id &&
+            currentPlayInfo != null &&
+            currentPlayInfo.streamList.any { isUsableStreamUrl(it.url) }
+        ) currentPlayInfo else null
+
+        if (existingPlayInfo != null) return existingPlayInfo
+
+        val targetSubject = resolveTargetSubjectForDownload(subject, isAniFam)
+        val resId = if (selectedSubject?.id == subject.id) selectedResource?.resourceId else null
+        return fetchDownloadPlayInfo(
+            subjectId = targetSubject.id,
+            season = 0,
+            episode = 0,
+            quality = defaultStreamQuality,
+            resourceId = resId,
+            isAniFam = isAniFam
+        )
+    }
+
+    fun fetchMovieDownloadQualities(
+        subject: MovieSubject,
+        selectedSubject: MovieSubject?,
+        currentPlayInfo: PlayInfo?,
+        selectedResource: ResourceDetector?,
+        defaultStreamQuality: String,
+        isAniFam: Boolean
+    ) {
+        fetchDownloadQualitiesJob?.cancel()
+        downloadQualitiesList = emptyList()
+        downloadQualityError = null
+        isFetchingDownloadQualities = true
+
+        fetchDownloadQualitiesJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val playInfoResult = resolveMoviePlayInfoForDownload(
+                    subject = subject,
+                    selectedSubject = selectedSubject,
+                    currentPlayInfo = currentPlayInfo,
+                    selectedResource = selectedResource,
+                    defaultStreamQuality = defaultStreamQuality,
+                    isAniFam = isAniFam
+                )
+                val filtered = filterDownloadableStreams(playInfoResult.streamList)
+                withContext(Dispatchers.Main) {
+                    downloadQualitiesList = filtered
+                    downloadQualityError = if (filtered.isEmpty()) "No downloadable streams found" else null
+                    isFetchingDownloadQualities = false
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    downloadQualitiesList = emptyList()
+                    downloadQualityError = "Failed to fetch qualities: ${e.message}"
+                    isFetchingDownloadQualities = false
+                }
+            }
+        }
+    }
+
     fun downloadMovieDirect(
         context: Context,
         subject: MovieSubject,
@@ -454,34 +543,31 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         selectedResource: ResourceDetector?,
         selectedStream: StreamItem?,
         defaultStreamQuality: String,
-        isAniFam: Boolean
+        isAniFam: Boolean,
+        targetQuality: String? = null
     ) {
         safeToast(context, "Download started...", Toast.LENGTH_SHORT)
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val existingPlayInfo = if (
-                    selectedSubject?.id == subject.id &&
-                    currentPlayInfo != null &&
-                    currentPlayInfo.streamList.any { isUsableStreamUrl(it.url) }
-                ) currentPlayInfo else null
-
-                val playInfoResult = existingPlayInfo ?: run {
-                    val targetSubject = resolveTargetSubjectForDownload(subject, isAniFam)
-                    val resId = if (selectedSubject?.id == subject.id) selectedResource?.resourceId else null
-                    fetchDownloadPlayInfo(
-                        subjectId = targetSubject.id,
-                        season = 0,
-                        episode = 0,
-                        quality = defaultStreamQuality,
-                        resourceId = resId,
-                        isAniFam = isAniFam
-                    )
-                }
+                val playInfoResult = resolveMoviePlayInfoForDownload(
+                    subject = subject,
+                    selectedSubject = selectedSubject,
+                    currentPlayInfo = currentPlayInfo,
+                    selectedResource = selectedResource,
+                    defaultStreamQuality = defaultStreamQuality,
+                    isAniFam = isAniFam
+                )
 
                 val usableStreams = playInfoResult.streamList.filter { isUsableStreamUrl(it.url) }
                 val bestStream = selectHighestQualityStream(usableStreams)
                 val usableSelected = selectedStream?.takeIf { selectedSubject?.id == subject.id && isUsableStreamUrl(it.url) }
-                val targetStream = if (isAniFam) (usableSelected ?: bestStream) else (bestStream ?: usableSelected) ?: usableStreams.firstOrNull()
+                val targetStream = if (targetQuality != null) {
+                    selectStreamByPreference(usableStreams, targetQuality) ?: bestStream
+                } else if (isAniFam) {
+                    usableSelected ?: bestStream
+                } else {
+                    bestStream ?: usableSelected
+                } ?: usableStreams.firstOrNull()
                 val dlUrl = targetStream?.url?.takeIf { isUsableStreamUrl(it) } ?: ""
 
                 if (dlUrl.isEmpty()) {
@@ -491,7 +577,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val cookies = targetStream?.cookie ?: ""
                 val resolvedSubs = resolveBestSubtitles(0, 0, playInfoResult.subTitleList, currentPlayInfo, null)
-                startDownload(context, subject, subject.name, dlUrl, cookies, resolvedSubs, isAniFam)
+                startDownload(context, subject, subject.name, dlUrl, cookies, resolvedSubs, isAniFam, targetQuality = targetQuality)
             } catch (e: Exception) {
                 safeToast(context, "Download failed: ${e.message}")
             }
@@ -548,7 +634,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         streamUrl: String,
         cookies: String = "",
         subtitles: List<SubtitleItem> = emptyList(),
-        isAniFam: Boolean = prefs.isAniFam
+        isAniFam: Boolean = prefs.isAniFam,
+        targetQuality: String? = null
     ) {
         val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
         val isAniFamStream = isAniFam ||
@@ -562,29 +649,194 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 streamUrl.contains("anipixcdn", ignoreCase = true)
 
         if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
-            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam)
+            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality = targetQuality)
         } else {
-            val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
-            val epDir = getEpisodeStorageDir(context, safeShowName, cleanTitle)
-            downloadAllSubtitles(epDir, cleanTitle, subtitles)
-            val downloadId = com.example.ui.screens.downloadVideo(
-                context, streamUrl, cleanTitle, subject.poster, showToast = false,
-                safeShowPrefixOverride = safeShowName, subtitles = subtitles
-            )
-            if (downloadId > 0L) {
-                val immediateItem = ActiveDownload(
+            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles)
+        }
+    }
+
+    fun startDirectMp4Download(
+        context: Context,
+        subject: MovieSubject,
+        safeTitle: String,
+        streamUrl: String,
+        cookies: String = "",
+        subtitles: List<SubtitleItem> = emptyList()
+    ) {
+        val downloadId = nextInAppDownloadId.incrementAndGet()
+        val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
+        val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
+
+        val baseAnyFilmDir = getDownloadStorageDir(context)
+        val showDir = File(baseAnyFilmDir, safeShowName)
+        if (!showDir.exists()) showDir.mkdirs()
+        val epDir = getEpisodeStorageDir(context, safeShowName, cleanTitle)
+        val targetFile = File(epDir, "$cleanTitle.mp4")
+        val partFile = File(epDir, "$cleanTitle.mp4.part")
+        inAppPartFiles[downloadId] = partFile
+
+        downloadShowPosterOnce(safeShowName, subject.poster, showDir)
+        downloadAllSubtitles(epDir, cleanTitle, subtitles)
+
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            val currentJob = coroutineContext[Job]
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+
+            val headersBuilder = okhttp3.Headers.Builder()
+                .add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+            if (cookies.isNotBlank()) {
+                val actualCookies = mutableListOf<String>()
+                cookies.split(";").forEach { rawPair ->
+                    val pair = rawPair.trim()
+                    if (pair.isNotEmpty()) {
+                        val lower = pair.lowercase()
+                        when {
+                            lower.startsWith("user-agent=") -> headersBuilder.set("User-Agent", pair.substringAfter("=").trim())
+                            lower.startsWith("referer=") -> headersBuilder.set("Referer", pair.substringAfter("=").trim())
+                            lower.startsWith("origin=") -> headersBuilder.set("Origin", pair.substringAfter("=").trim())
+                            else -> actualCookies.add(pair)
+                        }
+                    }
+                }
+                if (actualCookies.isNotEmpty()) headersBuilder.add("Cookie", actualCookies.joinToString("; "))
+            }
+            val baseHeaders = headersBuilder.build()
+
+            try {
+                val activeItem = ActiveDownload(
                     id = downloadId,
-                    title = cleanTitle,
+                    title = safeTitle,
                     progress = 0,
                     downloadedBytes = 0L,
                     totalBytes = 0L,
                     status = android.app.DownloadManager.STATUS_RUNNING,
+                    reason = 0,
                     url = streamUrl,
                     posterUrl = subject.poster
                 )
-                activeDownloads = (listOf(immediateItem) + activeDownloads).distinctBy { it.id }
+                withContext(Dispatchers.Main) {
+                    inAppDownloads = inAppDownloads + activeItem
+                }
+
+                var completed = false
+                var lastUiUpdateMs = 0L
+
+                while (!completed && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                    while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                        kotlinx.coroutines.delay(250)
+                    }
+                    if (currentJob?.isActive != true || isDownloadCancelled(downloadId)) break
+
+                    val existingBytes = if (partFile.exists()) partFile.length() else 0L
+                    val reqBuilder = okhttp3.Request.Builder()
+                        .url(streamUrl)
+                        .headers(baseHeaders)
+                    if (existingBytes > 0L) {
+                        reqBuilder.header("Range", "bytes=$existingBytes-")
+                    }
+
+                    var pausedDuringStream = false
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.code == 416 && existingBytes > 0L) {
+                            completed = true
+                            return@use
+                        }
+                        if (!resp.isSuccessful) {
+                            throw Exception("HTTP ${resp.code} downloading video")
+                        }
+
+                        val isPartial = resp.code == 206
+                        val body = resp.body ?: throw Exception("Empty response body")
+                        val contentLen = body.contentLength()
+                        val startOffset = if (isPartial) existingBytes else 0L
+                        val totalBytes = if (contentLen > 0L) startOffset + contentLen else 0L
+
+                        if (!isPartial && partFile.exists()) {
+                            partFile.delete()
+                        }
+                        if (!partFile.exists()) {
+                            partFile.createNewFile()
+                        }
+
+                        var downloadedBytes = startOffset
+                        body.byteStream().use { input ->
+                            java.io.FileOutputStream(partFile, isPartial).use { out ->
+                                val buffer = ByteArray(32 * 1024)
+                                while (currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                                    if (pausedInAppDownloads[downloadId] == true) {
+                                        pausedDuringStream = true
+                                        break
+                                    }
+                                    val read = input.read(buffer)
+                                    if (read == -1) {
+                                        completed = true
+                                        break
+                                    }
+                                    out.write(buffer, 0, read)
+                                    downloadedBytes += read
+
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUiUpdateMs >= 350L) {
+                                        lastUiUpdateMs = now
+                                        val progress = if (totalBytes > 0L) {
+                                            ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                                        } else 0
+                                        withContext(Dispatchers.Main) {
+                                            inAppDownloads = inAppDownloads.map {
+                                                if (it.id == downloadId) {
+                                                    it.copy(
+                                                        progress = progress,
+                                                        downloadedBytes = downloadedBytes,
+                                                        totalBytes = totalBytes
+                                                    )
+                                                } else it
+                                            }
+                                        }
+                                    }
+                                }
+                                out.flush()
+                            }
+                        }
+                    }
+
+                    if (pausedDuringStream) {
+                        continue
+                    }
+                }
+
+                if (completed && currentJob?.isActive == true && !isDownloadCancelled(downloadId) && partFile.exists() && partFile.length() > 0L) {
+                    if (targetFile.exists()) targetFile.delete()
+                    partFile.renameTo(targetFile)
+                    withContext(Dispatchers.Main) {
+                        inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                        scanDownloadedFiles()
+                        safeToast(context, "Download complete: $safeTitle")
+                    }
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                if (partFile.exists()) partFile.delete()
+                withContext(Dispatchers.Main) {
+                    inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("DownloadsViewModel", "Direct MP4 download failed for $safeTitle", e)
+                if (partFile.exists()) partFile.delete()
+                withContext(Dispatchers.Main) {
+                    inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                    safeToast(context, "Download failed: ${e.message}")
+                }
+            } finally {
+                inAppDownloadJobs.remove(downloadId)
+                pausedInAppDownloads.remove(downloadId)
+                inAppPartFiles.remove(downloadId)
             }
         }
+        inAppDownloadJobs[downloadId] = job
     }
 
     fun startHlsDownload(
@@ -594,9 +846,10 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         m3u8Url: String,
         cookies: String = "",
         subtitles: List<SubtitleItem> = emptyList(),
-        isAniFam: Boolean = prefs.isAniFam
+        isAniFam: Boolean = prefs.isAniFam,
+        targetQuality: String? = null
     ) {
-        val downloadId = System.currentTimeMillis()
+        val downloadId = nextInAppDownloadId.incrementAndGet()
         val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
         val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
 
@@ -718,7 +971,50 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 var mediaUrl = effectivePlaylistUrl
                 var mediaContent = m3u8Content
                 if (m3u8Content.contains("#EXT-X-STREAM-INF")) {
-                    val variantUri = m3u8Content.lines().firstOrNull { it.trim().isNotEmpty() && !it.startsWith("#") }
+                    val lines = m3u8Content.lines()
+                    data class HlsVariant(val height: Int?, val uri: String)
+                    val variants = mutableListOf<HlsVariant>()
+                    val resRegex = Regex("""RESOLUTION=\d+x(\d+)""", RegexOption.IGNORE_CASE)
+                    var i = 0
+                    while (i < lines.size) {
+                        val line = lines[i].trim()
+                        if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                            val height = resRegex.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                            var j = i + 1
+                            var variantUri: String? = null
+                            while (j < lines.size) {
+                                val nextLine = lines[j].trim()
+                                if (nextLine.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) break
+                                if (nextLine.isNotEmpty() && !nextLine.startsWith("#")) {
+                                    variantUri = nextLine
+                                    break
+                                }
+                                j++
+                            }
+                            if (variantUri != null) {
+                                variants.add(HlsVariant(height, variantUri))
+                            }
+                            i = j
+                        } else {
+                            i++
+                        }
+                    }
+
+                    val targetHeight = targetQuality
+                        ?.let { streamQualityRank(it) }
+                        ?.takeIf { it >= 144 }
+                    val selectedVariant = when {
+                        targetHeight != null && variants.any { it.height != null } -> {
+                            variants.firstOrNull { it.height == targetHeight }
+                                ?: variants.filter { it.height != null }
+                                    .minByOrNull { kotlin.math.abs((it.height ?: 0) - targetHeight) }
+                        }
+                        targetQuality.equals("Highest", ignoreCase = true) && variants.any { it.height != null } -> {
+                            variants.maxByOrNull { it.height ?: 0 }
+                        }
+                        else -> variants.firstOrNull()
+                    }
+                    val variantUri = selectedVariant?.uri ?: lines.firstOrNull { it.trim().isNotEmpty() && !it.startsWith("#") }
                     if (variantUri != null) {
                         val trimmed = variantUri.trim()
                         mediaUrl = try {
@@ -769,9 +1065,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                         val chunkResults = chunk.map { (index, segUrl) ->
                             async(Dispatchers.IO) {
+                                while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true) {
+                                    kotlinx.coroutines.delay(250)
+                                }
                                 var segBytes: ByteArray? = null
                                 var attempts = 0
                                 while (attempts < 3 && segBytes == null && currentJob?.isActive == true) {
+                                    while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true) {
+                                        kotlinx.coroutines.delay(250)
+                                    }
                                     attempts++
                                     try {
                                         val segReq = okhttp3.Request.Builder().url(segUrl).headers(headers).build()
@@ -936,7 +1238,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                         val safeTitle = "${subject.name} S${ep.seasonNumber}E${ep.episodeNumber.toString().padStart(2, '0')}"
                         val cookies = stream?.cookie ?: ""
                         val resolvedSubs = resolveBestSubtitles(ep.seasonNumber, ep.episodeNumber, playInfoResult.subTitleList, currentPlayInfo, currentEpisode)
-                        startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs, isAniFam)
+                        startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs, isAniFam, targetQuality = targetQuality)
                         queuedCount++
                         withContext(Dispatchers.Main) {
                             onProgressUpdate?.invoke(queuedCount, episodes.size)

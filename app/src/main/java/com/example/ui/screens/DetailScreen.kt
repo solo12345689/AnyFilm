@@ -57,6 +57,7 @@ import com.example.data.model.MovieSubject
 import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
 import com.example.ui.theme.*
+import com.example.ui.components.DownloadQualityPickerSheet
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.ActiveDownload
 import kotlinx.coroutines.isActive
@@ -79,6 +80,8 @@ import androidx.compose.ui.draw.rotate
 fun DetailScreen(viewModel: MovieViewModel) {
     val subject = viewModel.selectedSubject ?: return
     val isFav by viewModel.isFavoriteFlow(subject.id).collectAsState(false)
+    val context = LocalContext.current
+    var showMovieDownloadQualitySheet by remember { mutableStateOf(false) }
 
     BackHandler {
         viewModel.selectedSubject = null
@@ -168,8 +171,14 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             modifier = Modifier.weight(1f)
                         )
                         if (!subject.isTvShow) {
-                            val context = LocalContext.current
-                            IconButton(onClick = { viewModel.downloadMovieDirect(context, subject) }) {
+                            IconButton(onClick = {
+                                if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
+                                    viewModel.showSupportDialog = true
+                                } else {
+                                    showMovieDownloadQualitySheet = true
+                                    viewModel.fetchMovieDownloadQualities(subject)
+                                }
+                            }) {
                                 Icon(
                                     imageVector = Icons.Filled.Download,
                                     contentDescription = "Download Movie",
@@ -378,13 +387,13 @@ fun DetailScreen(viewModel: MovieViewModel) {
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        val context = LocalContext.current
                         OutlinedButton(
                             onClick = {
                                 if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
                                     viewModel.showSupportDialog = true
                                 } else {
-                                    viewModel.downloadMovieDirect(context, subject)
+                                    showMovieDownloadQualitySheet = true
+                                    viewModel.fetchMovieDownloadQualities(subject)
                                 }
                             },
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -546,6 +555,21 @@ fun DetailScreen(viewModel: MovieViewModel) {
             item {
                 Spacer(modifier = Modifier.height(40.dp))
             }
+        }
+
+        if (showMovieDownloadQualitySheet) {
+            DownloadQualityPickerSheet(
+                title = "Select Download Quality",
+                subtitle = subject.name,
+                qualities = viewModel.downloadQualitiesList,
+                isLoading = viewModel.isFetchingDownloadQualities,
+                errorMessage = viewModel.downloadQualityError,
+                onSelectQuality = { stream ->
+                    showMovieDownloadQualitySheet = false
+                    viewModel.downloadMovieDirect(context, subject, stream.quality)
+                },
+                onDismiss = { showMovieDownloadQualitySheet = false }
+            )
         }
     }
 }

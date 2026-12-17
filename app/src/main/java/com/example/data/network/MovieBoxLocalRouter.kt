@@ -583,7 +583,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                     try {
                         val subjectId = qParams["subjectId"] ?: ""
 
-                        val bodyJson = "{\"subjectId\":\"$subjectId\",\"page\":1,\"pageSize\":15}"
+                        val bodyJson = "{\"subjectId\":\"$subjectId\",\"page\":1,\"pageSize\":30}"
 
                         val rawResponse = makeOfficialRequest("POST", "/wefeed-mobile-bff/subject-api/detail-rec", emptyMap(), bodyJson)
                         val responseMap = parseJsonToMap(rawResponse)
@@ -653,6 +653,68 @@ class MovieBoxLocalRouter(private val context: Context) {
 
                 }
 
+                path == "/playlist-content" || path == "/wefeed-mobile-bff/playlist/content" -> {
+                    try {
+                        val queryMap = mutableMapOf(
+                            "page" to (qParams["page"] ?: "1"),
+                            "perPage" to (qParams["perPage"] ?: "50"),
+                            "label" to (qParams["label"] ?: ""),
+                            "category" to (qParams["category"] ?: ""),
+                            "recType" to (qParams["recType"] ?: ""),
+                            "topIds" to (qParams["topIds"] ?: ""),
+                            "tabId" to (qParams["tabId"] ?: "0")
+                        )
+                        val rawResponse = makeOfficialRequest("GET", "/wefeed-mobile-bff/playlist/content", queryMap)
+                        val responseMap = parseJsonToMap(rawResponse)
+                        val dataMap = responseMap["data"] as? Map<String, Any?>
+                        val rawList = (dataMap?.get("subjects") ?: dataMap?.get("list") ?: dataMap?.get("items")) as? List<Map<String, Any?>> ?: emptyList()
+                        val mapped = rawList.mapNotNull { mapItem(it) }
+                        val responseBody = mapOf(
+                            "code" to 0,
+                            "message" to "ok",
+                            "data" to mapOf(
+                                "title" to (dataMap?.get("title") ?: ""),
+                                "list" to mapped,
+                                "items" to mapped
+                            )
+                        )
+                        Pair(200, toJsonString(responseBody))
+                    } catch (e: Exception) {
+                        Log.e("LocalMovieBoxServer", "PlaylistContent error: ${e.message}")
+                        Pair(200, toJsonString(mapOf("code" to 0, "message" to "error", "data" to mapOf("list" to emptyList<Any>(), "items" to emptyList<Any>()))))
+                    }
+                }
+
+                path == "/genre-top" || path == "/wefeed-mobile-bff/subject-api/genre-top" -> {
+                    try {
+                        val type = qParams["type"] ?: ""
+                        val page = (qParams["page"] ?: "1").toIntOrNull() ?: 1
+                        val perPage = (qParams["perPage"] ?: "50").toIntOrNull() ?: 50
+                        val reqBody = toJsonString(mapOf("type" to type, "page" to page, "perPage" to perPage))
+                        val rawResponse = makeOfficialRequest("POST", "/wefeed-mobile-bff/subject-api/genre-top", bodyString = reqBody)
+                        val responseMap = parseJsonToMap(rawResponse)
+                        val dataMap = responseMap["data"] as? Map<String, Any?>
+                        val rawList = dataMap?.get("list") as? List<Map<String, Any?>> ?: emptyList()
+                        val mapped = rawList.mapNotNull { entry ->
+                            val info = entry["info"] as? Map<String, Any?> ?: entry
+                            mapItem(info)
+                        }
+                        val responseBody = mapOf(
+                            "code" to 0,
+                            "message" to "ok",
+                            "data" to mapOf(
+                                "title" to (dataMap?.get("desc") ?: ""),
+                                "list" to mapped,
+                                "items" to mapped
+                            )
+                        )
+                        Pair(200, toJsonString(responseBody))
+                    } catch (e: Exception) {
+                        Log.e("LocalMovieBoxServer", "GenreTop error: ${e.message}")
+                        Pair(200, toJsonString(mapOf("code" to 0, "message" to "error", "data" to mapOf("list" to emptyList<Any>(), "items" to emptyList<Any>()))))
+                    }
+                }
+
                 path == "/ranking-list" || path == "/wefeed-mobile-bff/tab/ranking-list" -> {
                     try {
                         val tabId = qParams["tabId"] ?: "2"
@@ -676,6 +738,12 @@ class MovieBoxLocalRouter(private val context: Context) {
                         val dataMap = responseMap["data"] as? Map<String, Any?>
                         val list = (dataMap?.get("subjects") ?: dataMap?.get("list") ?: dataMap?.get("items")) as? List<Map<String, Any?>> ?: emptyList()
                         val mapped = list.mapNotNull { mapItem(it) }
+                        val rawCats = dataMap?.get("categoryList") as? List<Map<String, Any?>> ?: emptyList()
+                        val categories = rawCats.mapNotNull { cat ->
+                            val cName = cat["name"]?.toString()?.trim().orEmpty()
+                            val cType = cat["type"]?.toString()?.trim().orEmpty()
+                            if (cName.isNotEmpty() && cType.isNotEmpty()) mapOf("name" to cName, "type" to cType) else null
+                        }
 
                         val responseBody = mapOf(
                             "code" to 0,
@@ -683,7 +751,8 @@ class MovieBoxLocalRouter(private val context: Context) {
                             "data" to mapOf(
                                 "title" to (dataMap?.get("title") ?: "Rankings"),
                                 "list" to mapped,
-                                "items" to mapped
+                                "items" to mapped,
+                                "categories" to categories
                             )
                         )
                         Pair(200, toJsonString(responseBody))
@@ -1426,7 +1495,9 @@ class MovieBoxLocalRouter(private val context: Context) {
 
                             "subjectId" to finalSubjectId,
 
-                            "host" to "api6.aoneroom.com"
+                            "host" to "api6.aoneroom.com",
+
+                            "isVip" to "true"
 
                         )
 
@@ -1449,16 +1520,22 @@ class MovieBoxLocalRouter(private val context: Context) {
                         val targetSeInt = resSe?.toIntOrNull()
                         val targetEpInt = resEp?.toIntOrNull()
 
-                        // 2. Append VIP-spoofed mirror resources from /subject-api/resource/v2
-                        val r2Mirrors = fetchResourceV2Mirrors(
-                            subjectId = finalSubjectId,
-                            season = targetSeInt ?: 0,
-                            episode = targetEpInt ?: 0,
-                            isMovie = isMovie
-                        )
-                        if (r2Mirrors.isNotEmpty()) {
-                            streams.addAll(r2Mirrors)
-                            Log.i("LocalMovieBoxServer", "Appended ${r2Mirrors.size} mirror resources from /resource/v2 (isVip=true)")
+                        // 2. Append VIP-spoofed mirror resources from /subject-api/resource/v2 only when play-info/v2 has no real stream
+                        val hasRealPrimaryStream = streams.any { st ->
+                            val u = st["url"]?.toString() ?: ""
+                            u.isNotEmpty() && !isMovieBoxTrapUrl(u)
+                        }
+                        if (!hasRealPrimaryStream) {
+                            val r2Mirrors = fetchResourceV2Mirrors(
+                                subjectId = finalSubjectId,
+                                season = targetSeInt ?: 0,
+                                episode = targetEpInt ?: 0,
+                                isMovie = isMovie
+                            )
+                            if (r2Mirrors.isNotEmpty()) {
+                                streams.addAll(r2Mirrors)
+                                Log.i("LocalMovieBoxServer", "Appended ${r2Mirrors.size} mirror resources from /resource/v2 (isVip=true)")
+                            }
                         }
 
                         // 3. Recover trap/dummy clips via signCookie urlprefix= or /subject-api/resource-position/v2
@@ -1942,7 +2019,7 @@ class MovieBoxLocalRouter(private val context: Context) {
 
                             // Anti-Piracy Dummy Video Bypass
 
-                            if (bestCookie.contains("urlprefix=")) {
+                            if (isDummy && bestCookie.contains("urlprefix=")) {
                                 try {
                                     val prefixStart = bestCookie.indexOf("urlprefix=") + "urlprefix=".length
 
@@ -2164,7 +2241,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                             .distinct()
                         for (dubSubId in otherDubSubjectIds) {
                             try {
-                                val dubPlayParams = mutableMapOf("subjectId" to dubSubId)
+                                val dubPlayParams = mutableMapOf("subjectId" to dubSubId, "isVip" to "true")
                                 if (!isMovie) {
                                     dubPlayParams["se"] = season
                                     dubPlayParams["ep"] = episode
@@ -2272,7 +2349,8 @@ class MovieBoxLocalRouter(private val context: Context) {
                         for (st in prioritizedStreams) {
                             var sUrl = st["url"]?.toString() ?: ""
                             val sCookie = st["signCookie"]?.toString() ?: workingCookie
-                            if (sCookie.contains("urlprefix=")) {
+                            var isDummy = sUrl.contains("macdn.aoneroom.com") || sUrl.contains("please_update") || sUrl.contains("update_app") || sUrl.contains("b164fbfb43")
+                            if (isDummy && sCookie.contains("urlprefix=")) {
                                 try {
                                     val prefixStart = sCookie.indexOf("urlprefix=") + "urlprefix=".length
                                     var prefixEnd = sCookie.indexOf(":", prefixStart)
@@ -2284,9 +2362,9 @@ class MovieBoxLocalRouter(private val context: Context) {
                                     val decodedPathBytes = android.util.Base64.decode(base64Str, android.util.Base64.DEFAULT)
                                     val decodedPath = String(decodedPathBytes, StandardCharsets.UTF_8)
                                     sUrl = if (decodedPath.endsWith("/")) "${decodedPath}index.m3u8" else "${decodedPath}/index.m3u8"
+                                    isDummy = false
                                 } catch (_: Exception) {}
                             }
-                            val isDummy = sUrl.contains("macdn.aoneroom.com") || sUrl.contains("please_update") || sUrl.contains("update_app") || sUrl.contains("b164fbfb43")
 
                             val resStr = st["resolutions"]?.toString() ?: ""
                             if (resStr.isNotEmpty()) {

@@ -132,6 +132,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         playerViewModel.selectStreamByPreference(streamList, preference)
     fun selectHighestQualityStream(streamList: List<StreamItem>): StreamItem? =
         playerViewModel.selectHighestQualityStream(streamList)
+    fun filterDownloadableStreams(streamList: List<StreamItem>): List<StreamItem> =
+        downloadsViewModel.filterDownloadableStreams(streamList)
 
     // UI Dashboard / Detail Selection State
     var selectedCategoryTab: Int
@@ -147,6 +149,17 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     var episodesList by mutableStateOf<List<Episode>>(emptyList())
     var isLoadingEpisodes by mutableStateOf(false)
     var detailRecommendations by mutableStateOf<List<MovieSubject>>(emptyList())
+
+    // Download Quality Picker State Delegations
+    var downloadQualitiesList: List<StreamItem>
+        get() = downloadsViewModel.downloadQualitiesList
+        set(value) { downloadsViewModel.downloadQualitiesList = value }
+    var isFetchingDownloadQualities: Boolean
+        get() = downloadsViewModel.isFetchingDownloadQualities
+        set(value) { downloadsViewModel.isFetchingDownloadQualities = value }
+    var downloadQualityError: String?
+        get() = downloadsViewModel.downloadQualityError
+        set(value) { downloadsViewModel.downloadQualityError = value }
 
     // Player / Streaming Resolver Delegations
     var currentEpisode: Episode?
@@ -196,7 +209,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         PreferencesManager.PROVIDER_MOVIEBOX to 2,
         PreferencesManager.PROVIDER_CASTLE to 0,
         PreferencesManager.PROVIDER_ANIFAM to 0,
-        PreferencesManager.PROVIDER_MXPLAYER to 0
+        PreferencesManager.PROVIDER_MXPLAYER to 0,
+        PreferencesManager.PROVIDER_MUSIC to 0
     )
 
     val searchResults: StateFlow<List<MovieSubject>> get() = homeViewModel.searchResults
@@ -279,6 +293,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     val isMxPlayer: Boolean
         get() = activeProvider == PreferencesManager.PROVIDER_MXPLAYER
+
+    val isMusic: Boolean
+        get() = activeProvider == PreferencesManager.PROVIDER_MUSIC
 
     val isMovieBox: Boolean
         get() = activeProvider == PreferencesManager.PROVIDER_MOVIEBOX
@@ -602,6 +619,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
         repository.clearCaches()
         homeViewModel.clearAllFeeds()
+
+        if (provider == PreferencesManager.PROVIDER_MUSIC) {
+            return
+        }
 
         loadActiveCategories()
         val defaultTab = 0
@@ -1375,7 +1396,14 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadDashboardContent(forceNetwork: Boolean = false) = homeViewModel.loadDashboardContent(forceNetwork)
     fun loadCategoryList(categoryId: Int, forceNetwork: Boolean = false) = homeViewModel.loadCategoryList(categoryId, forceNetwork)
+    suspend fun getPlaylistContentForSection(section: CategorySection): List<MovieSubject> = homeViewModel.getPlaylistContentForSection(section)
+    suspend fun getGenreTopForSection(section: CategorySection): List<MovieSubject> = homeViewModel.getGenreTopForSection(section)
     suspend fun getRankingListForSection(section: CategorySection): List<MovieSubject> = homeViewModel.getRankingListForSection(section)
+    suspend fun getRankingListWithCategoriesForSection(
+        section: CategorySection,
+        categoryTypeOverride: String? = null
+    ): Pair<List<MovieSubject>, List<com.example.data.model.RankingCategory>> =
+        homeViewModel.getRankingListWithCategoriesForSection(section, categoryTypeOverride)
     suspend fun getAniFamBrowseForSection(section: CategorySection, page: Int = 1): List<MovieSubject> = homeViewModel.getAniFamBrowseForSection(section, page)
 
     val searchPage: Int get() = homeViewModel.searchPage
@@ -1641,17 +1669,31 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         subtitles: List<SubtitleItem>
     ) = downloadsViewModel.downloadAllSubtitles(targetEpDir, safeTitle, subtitles)
 
-    fun downloadMovieDirect(context: android.content.Context, subject: MovieSubject) =
-        downloadsViewModel.downloadMovieDirect(
-            context = context,
+    fun fetchMovieDownloadQualities(subject: MovieSubject) =
+        downloadsViewModel.fetchMovieDownloadQualities(
             subject = subject,
             selectedSubject = selectedSubject,
             currentPlayInfo = playInfo,
             selectedResource = selectedResource,
-            selectedStream = selectedStream,
             defaultStreamQuality = defaultStreamQuality,
             isAniFam = isAniFam
         )
+
+    fun downloadMovieDirect(
+        context: android.content.Context,
+        subject: MovieSubject,
+        targetQuality: String? = null
+    ) = downloadsViewModel.downloadMovieDirect(
+        context = context,
+        subject = subject,
+        selectedSubject = selectedSubject,
+        currentPlayInfo = playInfo,
+        selectedResource = selectedResource,
+        selectedStream = selectedStream,
+        defaultStreamQuality = defaultStreamQuality,
+        isAniFam = isAniFam,
+        targetQuality = targetQuality
+    )
 
     fun downloadSingleEpisode(
         context: android.content.Context,
@@ -1674,8 +1716,18 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         safeTitle: String,
         streamUrl: String,
         cookies: String = "",
-        subtitles: List<SubtitleItem> = emptyList()
-    ) = downloadsViewModel.startDownload(context, subject, safeTitle, streamUrl, cookies, subtitles, isAniFam)
+        subtitles: List<SubtitleItem> = emptyList(),
+        targetQuality: String? = null
+    ) = downloadsViewModel.startDownload(
+        context = context,
+        subject = subject,
+        safeTitle = safeTitle,
+        streamUrl = streamUrl,
+        cookies = cookies,
+        subtitles = subtitles,
+        isAniFam = isAniFam,
+        targetQuality = targetQuality
+    )
 
     fun startHlsDownload(
         context: android.content.Context,
@@ -1683,8 +1735,18 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         safeTitle: String,
         m3u8Url: String,
         cookies: String = "",
-        subtitles: List<SubtitleItem> = emptyList()
-    ) = downloadsViewModel.startHlsDownload(context, subject, safeTitle, m3u8Url, cookies, subtitles, isAniFam)
+        subtitles: List<SubtitleItem> = emptyList(),
+        targetQuality: String? = null
+    ) = downloadsViewModel.startHlsDownload(
+        context = context,
+        subject = subject,
+        safeTitle = safeTitle,
+        m3u8Url = m3u8Url,
+        cookies = cookies,
+        subtitles = subtitles,
+        isAniFam = isAniFam,
+        targetQuality = targetQuality
+    )
 
     fun cancelInAppDownload(id: Long) = downloadsViewModel.cancelInAppDownload(id)
     fun cancelAnyDownload(context: android.content.Context, active: ActiveDownload) = downloadsViewModel.cancelAnyDownload(context, active)

@@ -69,6 +69,24 @@ interface MovieBoxApi {
         @Query("perPage") perPage: Int = 100
     ): HomeListResponse
 
+    @GET("wefeed-mobile-bff/subject-api/genre-top")
+    suspend fun getGenreTop(
+        @Query("type") type: String,
+        @Query("page") page: Int = 1,
+        @Query("perPage") perPage: Int = 50
+    ): HomeListResponse
+
+    @GET("wefeed-mobile-bff/playlist/content")
+    suspend fun getPlaylistContent(
+        @Query("page") page: Int = 1,
+        @Query("perPage") perPage: Int = 50,
+        @Query("label") label: String = "",
+        @Query("category") category: String = "",
+        @Query("recType") recType: String = "",
+        @Query("topIds") topIds: String = "",
+        @Query("tabId") tabId: Int = 0
+    ): HomeListResponse
+
     @POST("home/v2/get-list")
     suspend fun getList(
         @Body request: GetListRequest
@@ -218,6 +236,23 @@ class MovieBoxSignatureInterceptor(private val prefs: PreferencesManager) : Inte
                             setQueryParameter("rankingListId", rankingListId)
                         }
                     }
+            } else if (fullPath.contains("wefeed-mobile-bff/subject-api/genre-top") || fullPath.endsWith("genre-top")) {
+                val type = originalUrl.queryParameter("type") ?: ""
+                val page = originalUrl.queryParameter("page") ?: "1"
+                val perPage = originalUrl.queryParameter("perPage") ?: "50"
+                newUrlBuilder.encodedPath("/genre-top")
+                    .setQueryParameter("type", type)
+                    .setQueryParameter("page", page)
+                    .setQueryParameter("perPage", perPage)
+            } else if (fullPath.contains("wefeed-mobile-bff/playlist/content") || fullPath.endsWith("playlist/content")) {
+                newUrlBuilder.encodedPath("/playlist-content")
+                    .setQueryParameter("page", originalUrl.queryParameter("page") ?: "1")
+                    .setQueryParameter("perPage", originalUrl.queryParameter("perPage") ?: "50")
+                    .setQueryParameter("label", originalUrl.queryParameter("label") ?: "")
+                    .setQueryParameter("category", originalUrl.queryParameter("category") ?: "")
+                    .setQueryParameter("recType", originalUrl.queryParameter("recType") ?: "")
+                    .setQueryParameter("topIds", originalUrl.queryParameter("topIds") ?: "")
+                    .setQueryParameter("tabId", originalUrl.queryParameter("tabId") ?: "0")
             } else if (fullPath.contains("wefeed-mobile-bff/subject-api/trending/v2") || fullPath.contains("trending")) {
                 newUrlBuilder.encodedPath("/trending")
                     .removeAllQueryParameters("page")

@@ -30,14 +30,15 @@ class MovieBoxTokenSigner(
     companion object {
         private const val STOCK_CERT_SHA256 = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410"
         private const val BUILD_TAG_SALT = "oneroom"
-        private const val CLIENT_VERSION_NAME = "4.0.01.0813.03"
-        private const val CLIENT_VERSION_CODE = 50020126
+        private const val CLIENT_VERSION_NAME = "4.0.03.0930.03"
+        private const val CLIENT_VERSION_CODE = 50020132
 
         private data class DeviceProfile(
             val brand: String,
             val model: String,
             val osVersion: String,
-            val buildId: String
+            val buildId: String,
+            val gaid: String
         )
 
         private val DEVICE_MODELS = listOf(
@@ -88,10 +89,15 @@ class MovieBoxTokenSigner(
         val savedModel = prefs.getString("mb_profile_model", null)
         val savedOs = prefs.getString("mb_profile_os", null)
         val savedBuild = prefs.getString("mb_profile_build", null)
+        var savedGaid = prefs.getString("mb_profile_gaid", null)
+        if (savedGaid.isNullOrBlank()) {
+            savedGaid = java.util.UUID.randomUUID().toString()
+            prefs.edit().putString("mb_profile_gaid", savedGaid).apply()
+        }
         if (!savedBrand.isNullOrBlank() && !savedModel.isNullOrBlank() &&
             !savedOs.isNullOrBlank() && !savedBuild.isNullOrBlank()
         ) {
-            return DeviceProfile(savedBrand, savedModel, savedOs, savedBuild)
+            return DeviceProfile(savedBrand, savedModel, savedOs, savedBuild, savedGaid)
         }
         val (brand, model) = DEVICE_MODELS.random()
         val (osVer, buildId) = ANDROID_BUILDS.random()
@@ -101,7 +107,7 @@ class MovieBoxTokenSigner(
             .putString("mb_profile_os", osVer)
             .putString("mb_profile_build", buildId)
             .apply()
-        return DeviceProfile(brand, model, osVer, buildId)
+        return DeviceProfile(brand, model, osVer, buildId, savedGaid)
     }
 
     private fun generateXClientBuild(timestampMs: Long): String {
@@ -233,7 +239,7 @@ class MovieBoxTokenSigner(
             "install_ch" to "ps",
             "device_id" to getDeviceId(region),
             "install_store" to "ps",
-            "gaid" to "",
+            "gaid" to deviceProfile.gaid,
             "brand" to deviceProfile.brand,
             "model" to deviceProfile.model,
             "system_language" to lang,
@@ -345,6 +351,8 @@ class MovieBoxTokenSigner(
                 .header("X-Client-Build", clientBuild)
                 .header("x-tr-signature", signatureHeader)
                 .header("X-Play-Mode", "2")
+                .header("X-Family-Mode", "0")
+                .header("X-Idle-Data", "1")
                 .header("X-Client-Info", clientInfoJson)
 
             if (regionalIp.isNotEmpty()) {

@@ -326,14 +326,74 @@ class MovieRepository(
         }
     }
 
+    suspend fun getPlaylistContent(
+        label: String = "",
+        category: String = "",
+        recType: String = "",
+        topIds: String = "",
+        tabId: Int = 0,
+        page: Int = 1,
+        perPage: Int = 50
+    ): List<MovieSubject> = withContext(Dispatchers.IO) {
+        if (isAniFam) return@withContext emptyList()
+        try {
+            val resp: HomeListResponse = retryWithBackoff {
+                api.getPlaylistContent(
+                    page = page,
+                    perPage = perPage,
+                    label = label,
+                    category = category,
+                    recType = recType,
+                    topIds = topIds,
+                    tabId = tabId
+                )
+            }
+            resp.data?.list?.takeIf { it.isNotEmpty() } ?: resp.data?.items ?: emptyList()
+        } catch (e: Exception) {
+            android.util.Log.e("MovieRepository", "Error fetching playlist content", e)
+            emptyList()
+        }
+    }
+
+    suspend fun getGenreTop(
+        type: String,
+        page: Int = 1,
+        perPage: Int = 50
+    ): List<MovieSubject> = withContext(Dispatchers.IO) {
+        if (isAniFam || type.isBlank()) return@withContext emptyList()
+        try {
+            val resp: HomeListResponse = retryWithBackoff {
+                api.getGenreTop(type = type, page = page, perPage = perPage)
+            }
+            resp.data?.list?.takeIf { it.isNotEmpty() } ?: resp.data?.items ?: emptyList()
+        } catch (e: Exception) {
+            android.util.Log.e("MovieRepository", "Error fetching genre top", e)
+            emptyList()
+        }
+    }
+
     suspend fun getRankingList(
         tabId: Int = 2,
         categoryType: String = "all",
         rankingListId: String? = null,
         page: Int = 1,
         perPage: Int = 100
-    ): List<MovieSubject> = withContext(Dispatchers.IO) {
-        if (isAniFam) return@withContext emptyList()
+    ): List<MovieSubject> = getRankingListWithCategories(
+        tabId = tabId,
+        categoryType = categoryType,
+        rankingListId = rankingListId,
+        page = page,
+        perPage = perPage
+    ).first
+
+    suspend fun getRankingListWithCategories(
+        tabId: Int = 2,
+        categoryType: String = "all",
+        rankingListId: String? = null,
+        page: Int = 1,
+        perPage: Int = 100
+    ): Pair<List<MovieSubject>, List<com.example.data.model.RankingCategory>> = withContext(Dispatchers.IO) {
+        if (isAniFam) return@withContext Pair(emptyList(), emptyList())
         try {
             val resp: HomeListResponse = retryWithBackoff {
                 api.getRankingList(
@@ -344,14 +404,12 @@ class MovieRepository(
                     perPage = perPage
                 )
             }
-            val list = resp.data?.list
-            if (!list.isNullOrEmpty()) return@withContext list
-            val items = resp.data?.items
-            if (!items.isNullOrEmpty()) return@withContext items
-            emptyList()
+            val list = resp.data?.list?.takeIf { it.isNotEmpty() } ?: resp.data?.items ?: emptyList()
+            val cats = resp.data?.categories ?: emptyList()
+            Pair(list, cats)
         } catch (e: Exception) {
             android.util.Log.e("MovieRepository", "Error fetching ranking list", e)
-            emptyList()
+            Pair(emptyList(), emptyList())
         }
     }
 

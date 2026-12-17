@@ -27,3 +27,51 @@ data class HistoryEntity(
     val totalTime: Long,    // Total media duration in ms
     val timestamp: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "music_playlists")
+data class MusicPlaylistEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "music_playlist_tracks",
+    primaryKeys = ["playlistId", "trackId"]
+)
+data class MusicPlaylistTrackEntity(
+    val playlistId: Long,
+    val trackId: String,
+    val source: String, // "ytmusic", "jiosaavn", "gaana", "karamoe"
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val artworkUrl: String = "",
+    val durationSec: Long = 0L,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "music_liked_tracks")
+data class MusicLikedTrackEntity(
+    @PrimaryKey val trackId: String,
+    val source: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val artworkUrl: String = "",
+    val durationSec: Long = 0L,
+    val likedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "music_history")
+data class MusicHistoryEntity(
+    @PrimaryKey val trackId: String,
+    val source: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val artworkUrl: String = "",
+    val durationSec: Long = 0L,
+    val playedAt: Long = System.currentTimeMillis()
+)
