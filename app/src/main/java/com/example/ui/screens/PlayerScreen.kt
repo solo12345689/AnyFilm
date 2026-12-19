@@ -538,6 +538,19 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     var seekPositionMs by remember { mutableStateOf(0L) }
     var seekFraction by remember { mutableStateOf(0f) }
     var lastSeekFinishedTime by remember { mutableStateOf(0L) }
+    // Playback error / recovery state
+    var playbackError by remember { mutableStateOf<String?>(null) }
+    var streamRetryKey by remember { mutableStateOf<Any?>(viewModel.currentEpisode?.episodeId ?: rawUrl) }
+    var streamRetryCount by remember { mutableStateOf(0) }
+    var isRetryingStream by remember { mutableStateOf(false) }
+    // Bumps the media LaunchedEffect keys so a re-resolved (possibly identical) URL is rebuilt too
+    var mediaRebuildTick by remember { mutableStateOf(0) }
+
+    // Reset retry allowance whenever a new episode/media source becomes active
+    LaunchedEffect(viewModel.currentEpisode?.episodeId, streamUrl) {
+        streamRetryKey = viewModel.currentEpisode?.episodeId ?: streamUrl
+        streamRetryCount = 0
+    }
 
     // Sync native playlist next/prev buttons transitions with ViewModel selections & W2G Live Sync
     DisposableEffect(exoPlayer) {
@@ -627,7 +640,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     // Update stream and subtitle configuration
-    LaunchedEffect(streamUrl, subtitleUrl, viewModel.currentEpisode?.episodeId) {
+    LaunchedEffect(streamUrl, subtitleUrl, viewModel.currentEpisode?.episodeId, mediaRebuildTick) {
         if (streamUrl.isNotEmpty()) {
             val defaultUa = when {
                 viewModel.isCastle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
@@ -795,6 +808,53 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = (state == androidx.media3.common.Player.STATE_BUFFERING)
+                if (state == androidx.media3.common.Player.STATE_READY) {
+                    // Recovery succeeded: clear the error banner
+                    playbackError = null
+                    isRetryingStream = false
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+        }
+    }
+
+    // Playback error listener: recover ONCE per source (signed stream URLs expire after ~10-15 min)
+    DisposableEffect(exoPlayer, streamRetryKey) {
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                // Ignore errors for the dummy playlist transition item (placeholder media in
+                // the episode playlist — never a real failure of the active stream).
+                val failedUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
+                if (failedUri == "http://dummy.mp4") return
+
+                android.util.Log.e(
+                    "PlayerScreen",
+                    "Player error on ${failedUri ?: "unknown source"}: ${error.errorCodeName}",
+                    error
+                )
+
+                // Record the failing position so the rebuilt stream resumes there
+                val failedPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                viewModel.playbackProgressMs = failedPos
+
+                val retryKey = viewModel.currentEpisode?.episodeId ?: streamUrl
+                val allowed = retryKey == streamRetryKey && streamRetryCount < 1
+                if (allowed) {
+                    streamRetryCount += 1
+                    isRetryingStream = true
+                    playbackError = "Stream interrupted — refreshing…"
+                    viewModel.retryCurrentStream(failedPos) {
+                        // Re-resolve succeeded: force the media LaunchedEffect to rebuild the
+                        // player source even if the fresh URL is identical to the expired one.
+                        mediaRebuildTick += 1
+                    }
+                } else {
+                    isRetryingStream = false
+                    playbackError = "Playback failed. Please select another quality or episode."
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -2350,6 +2410,21 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     CircularProgressIndicator(
                         color = CinematicRed,
                         modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                // Playback error / stream refresh banner (kept above the spinner)
+                if (playbackError != null || viewModel.streamRefreshError != null) {
+                    Text(
+                        text = playbackError ?: viewModel.streamRefreshError ?: "",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.75f))
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
         }

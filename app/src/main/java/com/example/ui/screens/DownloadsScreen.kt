@@ -113,7 +113,8 @@ fun downloadVideo(
     posterUrl: String = "",
     showToast: Boolean = true,
     safeShowPrefixOverride: String? = null,
-    subtitles: List<com.example.data.model.SubtitleItem> = emptyList()
+    subtitles: List<com.example.data.model.SubtitleItem> = emptyList(),
+    cookie: String = ""
 ): Long {
     val postToast: (String) -> Unit = { msg ->
         android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -137,8 +138,13 @@ fun downloadVideo(
             ?: safeTitle
         val safeShowPrefix = safeShowName.replace(Regex("[^a-zA-Z0-9.-]"), "_")
 
-        val moviesDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES)
-        val anyFilmDir = java.io.File(moviesDir, "AnyFilm")
+        val effectiveCookie = cookie.ifBlank {
+            if (url.contains("aoneroom.com", ignoreCase = true) || url.contains("moviebox", ignoreCase = true)) {
+                com.example.data.network.MovieBoxWebContract.MEDIA_COOKIE
+            } else ""
+        }
+        val storageMode = com.example.data.preferences.PreferencesManager(context).downloadStorageMode
+        val anyFilmDir = com.example.download.DownloadStorageAccess.directory(context, storageMode)
         val showDir = java.io.File(anyFilmDir, safeShowPrefix)
         if (!showDir.exists()) showDir.mkdirs()
         val epDir = java.io.File(showDir, safeTitle)
@@ -275,19 +281,48 @@ fun downloadVideo(
         request.setTitle(title)
         request.setDescription("Downloading...")
         request.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        val useSdCard = com.example.data.preferences.PreferencesManager(context).downloadStorageMode == "sdcard"
+        val headers = com.example.download.DownloadHeaders.build(
+            cookies = effectiveCookie,
+            defaultUserAgent = com.example.download.DownloadHeaders.defaultUserAgent(url)
+        )
+        headers.forEach { (headerName, headerValue) ->
+            try {
+                request.addRequestHeader(headerName, headerValue)
+            } catch (_: Throwable) {}
+        }
+        val useSdCard = storageMode == "sdcard"
         val sdExtDirs = context.getExternalFilesDirs(android.os.Environment.DIRECTORY_MOVIES)
         val sdRoot = if (useSdCard && sdExtDirs != null && sdExtDirs.size > 1) {
             (1 until sdExtDirs.size).mapNotNull { sdExtDirs[it] }.firstOrNull {
                 android.os.Environment.getExternalStorageState(it) == android.os.Environment.MEDIA_MOUNTED
             }
         } else null
-        if (sdRoot != null) {
-            val destFile = java.io.File(java.io.File(sdRoot, "AnyFilm/$safeShowPrefix/$safeTitle"), fileName)
+        val publicBase = try {
+            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES)
+        } catch (_: Throwable) { null }
+        val usingPublicDir = publicBase != null &&
+            anyFilmDir.absolutePath == java.io.File(publicBase, com.example.download.DownloadStorageAccess.APP_FOLDER).absolutePath &&
+            com.example.download.DownloadStorageAccess.hasPublicStorageAccess()
+        val appExtMovies = try {
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)
+        } catch (_: Throwable) { null }
+        val usingAppExternalDir = appExtMovies != null &&
+            anyFilmDir.absolutePath == java.io.File(appExtMovies, com.example.download.DownloadStorageAccess.APP_FOLDER).absolutePath
+        if (sdRoot != null && anyFilmDir.absolutePath.startsWith(sdRoot.absolutePath)) {
+            val destFile = java.io.File(java.io.File(anyFilmDir, "$safeShowPrefix/$safeTitle"), fileName)
             destFile.parentFile?.mkdirs()
             request.setDestinationUri(android.net.Uri.fromFile(destFile))
-        } else {
+        } else if (usingPublicDir) {
             request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_MOVIES, "AnyFilm/$safeShowPrefix/$safeTitle/$fileName")
+        } else if (usingAppExternalDir) {
+            request.setDestinationInExternalFilesDir(
+                context,
+                android.os.Environment.DIRECTORY_MOVIES,
+                "AnyFilm/$safeShowPrefix/$safeTitle/$fileName"
+            )
+        } else {
+            val destFile = java.io.File(epDir, fileName)
+            request.setDestinationUri(android.net.Uri.fromFile(destFile))
         }
         val enqueuedId = manager.enqueue(request)
         if (showToast) {
@@ -586,7 +621,7 @@ fun toggleDownloadPauseResume(
             try {
                 viewModel.markDownloadReplaced(active.id)
                 manager.remove(active.id)
-                val newId = downloadVideo(context, active.url, active.title, active.posterUrl, showToast = false)
+                val newId = downloadVideo(context, active.url, active.title, active.posterUrl, showToast = false, cookie = active.cookie)
                 if (newId > 0L) {
                     val resumedItem = active.copy(
                         id = newId,
