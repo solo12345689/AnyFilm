@@ -194,6 +194,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         get() = playerViewModel.mediaDurationMs
         set(value) { playerViewModel.mediaDurationMs = value }
 
+    // Stream refresh failure message (set by retryCurrentStream, cleared on success)
+    var streamRefreshError by mutableStateOf<String?>(null)
+
     var isLiveTvPlaying: Boolean
         get() = playerViewModel.isLiveTvPlaying
         set(value) { playerViewModel.isLiveTvPlaying = value }
@@ -1683,6 +1686,65 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Re-resolves the stream for the CURRENT episode/movie without resetting playback progress.
+     * Called from PlayerScreen after a playback error (e.g. expired signed URL) so the rebuilt
+     * stream resumes at [resumePositionMs]. Does NOT auto-loop retries: PlayerScreen enforces
+     * the once-per-source retry limit.
+     */
+    fun retryCurrentStream(resumePositionMs: Long, onStreamResolved: (() -> Unit)? = null) {
+        val subject = selectedSubject ?: return
+        val episode = currentEpisode
+        android.util.Log.i("MovieViewModel", "retryCurrentStream: re-resolving stream at ${resumePositionMs}ms")
+        isPlaybackLoading = true
+        viewModelScope.launch {
+            try {
+                val resolvedPlayInfo = if (episode != null && subject.isTvShow) {
+                    repository.getPlayInfo(
+                        subject.id,
+                        episode.seasonNumber,
+                        episode.episodeNumber,
+                        resourceId = selectedResource?.resourceId
+                    )
+                } else {
+                    // Single movie / no current episode: same call shape as selectMovieDirect
+                    repository.getPlayInfo(subject.id, 0, 0, resourceId = selectedResource?.resourceId)
+                }
+
+                applyMxPlayerAudioTracks(subject)
+                val newStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+                if (newStream == null) {
+                    streamRefreshError = "Could not find a playable stream. Please try again."
+                    return@launch
+                }
+
+                // Preserve resume position: do NOT reset playbackProgressMs to 0 here.
+                // The media LaunchedEffect in PlayerScreen seeks to playbackProgressMs on rebuild.
+                playbackProgressMs = resumePositionMs.coerceAtLeast(0L)
+                selectedStream = newStream
+                val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
+                selectedSubtitle = if (isDubSelected) {
+                    null
+                } else {
+                    resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) }
+                        ?: resolvedPlayInfo.subTitleList.firstOrNull()
+                }
+                playInfo = resolvedPlayInfo
+                isPlaying = true
+                streamRefreshError = null
+                // Notify the UI that a fresh source is ready (used to force a player rebuild
+                // even when the re-resolved URL is identical to the expired one).
+                onStreamResolved?.invoke()
+            } catch (e: Exception) {
+                android.util.Log.e("MovieViewModel", "retryCurrentStream failed", e)
+                streamRefreshError = "Stream refresh failed. Please check your connection and try again."
+                // Leave playbackProgressMs untouched so the user keeps their resume position.
+            } finally {
+                isPlaybackLoading = false
+            }
+        }
+    }
+
     fun getDownloadStorageDir(context: android.content.Context): java.io.File =
         downloadsViewModel.getDownloadStorageDir(context)
 
@@ -1697,6 +1759,35 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         safeTitle: String,
         subtitles: List<SubtitleItem>
     ) = downloadsViewModel.downloadAllSubtitles(targetEpDir, safeTitle, subtitles)
+
+    suspend fun prepareDownloadOptions(
+        subject: MovieSubject,
+        preselectedEpisode: Episode? = null
+    ): com.example.download.DownloadOptions? =
+        downloadsViewModel.prepareDownloadOptions(
+            subject = subject,
+            originalDetail = originalSubjectDetail,
+            selectedSubject = selectedSubject,
+            selectedResource = selectedResource,
+            selectedSeason = selectedSeason,
+            episodesList = episodesList,
+            currentPlayInfo = playInfo,
+            defaultStreamQuality = defaultStreamQuality,
+            isAniFam = isAniFam,
+            preselectedEpisode = preselectedEpisode
+        )
+
+    suspend fun resolveDownloadVariant(
+        options: com.example.download.DownloadOptions,
+        resourceId: String?,
+        target: com.example.download.DownloadEpisode?
+    ): PlayInfo = downloadsViewModel.resolveDownloadVariant(options, resourceId, target)
+
+    fun downloadWithChoice(
+        context: android.content.Context,
+        subject: MovieSubject,
+        choice: com.example.download.DownloadChoice
+    ) = downloadsViewModel.downloadWithChoice(context, subject, choice)
 
     fun fetchMovieDownloadQualities(subject: MovieSubject) =
         downloadsViewModel.fetchMovieDownloadQualities(

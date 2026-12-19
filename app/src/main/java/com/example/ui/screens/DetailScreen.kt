@@ -57,7 +57,7 @@ import com.example.data.model.MovieSubject
 import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
 import com.example.ui.theme.*
-import com.example.ui.components.DownloadQualityPickerSheet
+import com.example.ui.components.UniversalDownloadSheet
 import com.example.ui.viewmodel.MovieViewModel
 import com.example.ui.viewmodel.ActiveDownload
 import kotlinx.coroutines.isActive
@@ -81,7 +81,27 @@ fun DetailScreen(viewModel: MovieViewModel) {
     val subject = viewModel.selectedSubject ?: return
     val isFav by viewModel.isFavoriteFlow(subject.id).collectAsState(false)
     val context = LocalContext.current
-    var showMovieDownloadQualitySheet by remember { mutableStateOf(false) }
+    var downloadOptions by remember(subject.id) { mutableStateOf<com.example.download.DownloadOptions?>(null) }
+    var isPreparingDownload by remember(subject.id) { mutableStateOf(false) }
+    val downloadScope = rememberCoroutineScope()
+
+    fun openDownloadSheet(episode: Episode? = null) {
+        if (isPreparingDownload) return
+        isPreparingDownload = true
+        downloadScope.launch {
+            val options = runCatching { viewModel.prepareDownloadOptions(subject, episode) }.getOrNull()
+            isPreparingDownload = false
+            if (options == null) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Download options are unavailable for this title",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                downloadOptions = options
+            }
+        }
+    }
 
     BackHandler {
         viewModel.selectedSubject = null
@@ -175,8 +195,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
                                     viewModel.showSupportDialog = true
                                 } else {
-                                    showMovieDownloadQualitySheet = true
-                                    viewModel.fetchMovieDownloadQualities(subject)
+                                    openDownloadSheet(null)
                                 }
                             }) {
                                 Icon(
@@ -392,8 +411,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
                                     viewModel.showSupportDialog = true
                                 } else {
-                                    showMovieDownloadQualitySheet = true
-                                    viewModel.fetchMovieDownloadQualities(subject)
+                                    openDownloadSheet(null)
                                 }
                             },
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -407,9 +425,19 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                 .testTag("download_movie_button"),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(Icons.Filled.Download, contentDescription = "Download Movie", tint = Color.White)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Download Movie", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            if (isPreparingDownload) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Loading options...", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            } else {
+                                Icon(Icons.Filled.Download, contentDescription = "Download Movie", tint = Color.White)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Download Movie", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
                         }
                     } else if (!viewModel.isAniFam) {
                         Text(
@@ -532,7 +560,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                                     if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
                                         viewModel.showSupportDialog = true
                                     } else {
-                                        viewModel.downloadSingleEpisode(context, subject, ep)
+                                        openDownloadSheet(ep)
                                     }
                                 },
                                 modifier = Modifier.size(36.dp)
@@ -557,18 +585,15 @@ fun DetailScreen(viewModel: MovieViewModel) {
             }
         }
 
-        if (showMovieDownloadQualitySheet) {
-            DownloadQualityPickerSheet(
-                title = "Select Download Quality",
-                subtitle = subject.name,
-                qualities = viewModel.downloadQualitiesList,
-                isLoading = viewModel.isFetchingDownloadQualities,
-                errorMessage = viewModel.downloadQualityError,
-                onSelectQuality = { stream ->
-                    showMovieDownloadQualitySheet = false
-                    viewModel.downloadMovieDirect(context, subject, stream.quality)
-                },
-                onDismiss = { showMovieDownloadQualitySheet = false }
+        downloadOptions?.let { options ->
+            UniversalDownloadSheet(
+                options = options,
+                resolveVariant = { opts, resId, ep -> viewModel.resolveDownloadVariant(opts, resId, ep) },
+                onDismiss = { downloadOptions = null },
+                onConfirm = { choice ->
+                    downloadOptions = null
+                    viewModel.downloadWithChoice(context, options.subject, choice)
+                }
             )
         }
     }

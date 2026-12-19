@@ -206,6 +206,10 @@ class PreferencesManager(context: Context) {
         get() = prefs.getString("download_storage_mode", "internal") ?: "internal"
         set(value) = prefs.edit().putString("download_storage_mode", value).apply()
 
+    var downloadStorageAccessAsked: Boolean
+        get() = prefs.getBoolean("download_storage_access_asked", false)
+        set(value) = prefs.edit().putBoolean("download_storage_access_asked", value).apply()
+
     var skipIntroEnabled: Boolean
         get() = prefs.getBoolean("player_skip_intro_enabled", true)
         set(value) = prefs.edit().putBoolean("player_skip_intro_enabled", value).apply()
