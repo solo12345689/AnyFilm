@@ -5,8 +5,10 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Ensures 3-hour notification checks still fire when the app is closed or after device reboot,
@@ -21,7 +23,10 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 RecommendationAndUpdateWorker.schedule(context)
             }
-            ACTION_CHECK_NOTIFICATIONS -> {
+            ACTION_CHECK_NOTIFICATIONS,
+            Intent.ACTION_SCREEN_ON,
+            Intent.ACTION_USER_PRESENT,
+            Intent.ACTION_USER_UNLOCKED -> {
                 RecommendationAndUpdateWorker.enqueueImmediateCheck(context)
                 scheduleNextAlarm(context)
             }
@@ -31,7 +36,29 @@ class NotificationAlarmReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_CHECK_NOTIFICATIONS = "com.example.worker.ACTION_CHECK_NOTIFICATIONS"
         private const val REQUEST_CODE = 9201
-        private const val INTERVAL_MS = 3L * 60 * 60 * 1000 // 3 hours
+        private const val INTERVAL_MS = 2L * 60 * 60 * 1000 // 2 hours
+        private val isScreenReceiverRegistered = AtomicBoolean(false)
+
+        fun registerScreenReceiver(context: Context) {
+            if (!isScreenReceiverRegistered.compareAndSet(false, true)) return
+            val appCtx = context.applicationContext
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    addAction(Intent.ACTION_USER_UNLOCKED)
+                }
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appCtx.registerReceiver(NotificationAlarmReceiver(), filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    appCtx.registerReceiver(NotificationAlarmReceiver(), filter)
+                }
+            } catch (_: Exception) {
+                isScreenReceiverRegistered.set(false)
+            }
+        }
 
         fun scheduleNextAlarm(context: Context, delayMs: Long = INTERVAL_MS) {
             try {

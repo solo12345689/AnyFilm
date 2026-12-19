@@ -183,7 +183,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playNextEpisode(episodesList: List<Episode>, onSelectEpisode: (Episode) -> Unit) {
         val current = currentEpisode ?: return
-        val currentIndex = episodesList.indexOfFirst { it.episodeNumber == current.episodeNumber }
+        val currentIndex = episodesList.indexOfFirst {
+            it.episodeNumber == current.episodeNumber &&
+                (it.seasonNumber <= 0 || current.seasonNumber <= 0 || it.seasonNumber == current.seasonNumber)
+        }
         if (currentIndex != -1 && currentIndex < episodesList.size - 1) {
             onSelectEpisode(episodesList[currentIndex + 1])
         }
@@ -191,7 +194,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playPreviousEpisode(episodesList: List<Episode>, onSelectEpisode: (Episode) -> Unit) {
         val current = currentEpisode ?: return
-        val currentIndex = episodesList.indexOfFirst { it.episodeNumber == current.episodeNumber }
+        val currentIndex = episodesList.indexOfFirst {
+            it.episodeNumber == current.episodeNumber &&
+                (it.seasonNumber <= 0 || current.seasonNumber <= 0 || it.seasonNumber == current.seasonNumber)
+        }
         if (currentIndex > 0) {
             onSelectEpisode(episodesList[currentIndex - 1])
         }

@@ -482,10 +482,10 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
-                35000,   // minBufferMs (35 seconds minimum buffer)
-                150000,  // maxBufferMs (2.5 minutes max buffer limit)
-                600,     // bufferForPlaybackMs (fast 0.6s start)
-                1500     // bufferForPlaybackAfterRebufferMs (1.5s fast recovery)
+                15000,   // minBufferMs (15 seconds minimum buffer)
+                50000,   // maxBufferMs (50 seconds max buffer, matching MovieBox)
+                500,     // bufferForPlaybackMs (fast 0.5s start, matching MovieBox)
+                2500     // bufferForPlaybackAfterRebufferMs (2.5s smooth recovery)
             )
             .setTargetBufferBytes(targetBufferBytes) // Dynamically calculated safe limit
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -780,6 +780,64 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         }
     }
 
+    // Background Next-Episode preload into VideoCacheManager once current episode is actively playing
+    LaunchedEffect(viewModel.currentEpisode?.episodeId, viewModel.isPlaying, viewModel.isPlaybackLoading) {
+        if (!viewModel.isPlaying || viewModel.isPlaybackLoading || !subject.isTvShow) return@LaunchedEffect
+        delay(3500L)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val (nextUrl, nextCookie) = viewModel.resolveNextEpisodePreload() ?: return@withContext
+                val defaultUa = when {
+                    viewModel.isCastle || nextUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
+                    viewModel.isAniFam -> "okhttp/4.12.0"
+                    else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
+                }
+                val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                    .setUserAgent(defaultUa)
+                    .setConnectTimeoutMs(10000)
+                    .setReadTimeoutMs(15000)
+                    .setAllowCrossProtocolRedirects(true)
+                val headers = mutableMapOf<String, String>()
+                if (viewModel.isAniFam || nextUrl.contains("dramahot.top") || nextUrl.contains("zokoanime")) {
+                    headers["Referer"] = "https://zokoanime.video/"
+                    headers["Origin"] = "https://zokoanime.video"
+                }
+                if (nextCookie.isNotEmpty()) {
+                    if (nextCookie.contains("=") && (nextCookie.contains("Referer=") || nextCookie.contains("Origin=") || nextCookie.contains("User-Agent="))) {
+                        nextCookie.split(";").forEach { pair ->
+                            val parts = pair.split("=", limit = 2)
+                            if (parts.size == 2) headers[parts[0].trim()] = parts[1].trim()
+                        }
+                        headers["User-Agent"]?.let { httpFactory.setUserAgent(it) }
+                    } else {
+                        headers["Cookie"] = nextCookie
+                    }
+                }
+                if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
+
+                val cacheFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
+                    .setCache(VideoCacheManager.getCache(context))
+                    .setUpstreamDataSourceFactory(httpFactory)
+                    .setCacheKeyFactory { VideoCacheManager.getCacheKey(it.uri) }
+                    .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+                val preloadLen = if (nextUrl.contains(".m3u8", ignoreCase = true)) 256L * 1024L else 1500L * 1024L
+                val spec = androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(nextUrl)
+                    .setPosition(0L)
+                    .setLength(preloadLen)
+                    .build()
+                androidx.media3.datasource.cache.CacheWriter(
+                    cacheFactory.createDataSource(),
+                    spec,
+                    null,
+                    null
+                ).cache()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+            } catch (_: Throwable) {}
+        }
+    }
+
     // Play/Pause sync
     LaunchedEffect(viewModel.isPlaying) {
         if (viewModel.isPlaying != exoPlayer.playWhenReady) {
@@ -789,12 +847,109 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
 
 
-    // Buffering listener
+    fun applyVideoQualitySelection(qualityLabel: String, onlyIfTrackUnselected: Boolean = false) {
+        val targetHeight = when {
+            qualityLabel.contains("4k", ignoreCase = true) || qualityLabel.contains("2160") -> 2160
+            qualityLabel.contains("2k", ignoreCase = true) || qualityLabel.contains("1440") -> 1440
+            qualityLabel.contains("1080") -> 1080
+            qualityLabel.contains("720") -> 720
+            qualityLabel.contains("480") -> 480
+            qualityLabel.contains("360") -> 360
+            qualityLabel.contains("240") -> 240
+            else -> Int.MAX_VALUE
+        }
+        val (maxWidth, maxHeight) = when (targetHeight) {
+            2160 -> Pair(3840, 2160)
+            1440 -> Pair(2560, 1440)
+            1080 -> Pair(1920, 1080)
+            720 -> Pair(1280, 720)
+            480 -> Pair(854, 480)
+            360 -> Pair(640, 360)
+            240 -> Pair(426, 240)
+            else -> Pair(Integer.MAX_VALUE, Integer.MAX_VALUE)
+        }
+        try {
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
+            builder.clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+            val resName = viewModel.selectedResource?.name?.lowercase() ?: ""
+            val langCode = when {
+                resName.contains("hindi") -> "hi"
+                resName.contains("english") -> "en"
+                resName.contains("tamil") -> "ta"
+                resName.contains("telugu") -> "te"
+                resName.contains("malayalam") -> "ml"
+                resName.contains("kannada") -> "kn"
+                resName.contains("marathi") -> "mr"
+                resName.contains("punjabi") -> "pa"
+                resName.contains("bengali") -> "bn"
+                resName.contains("japanese") -> "ja"
+                resName.contains("korean") -> "ko"
+                resName.contains("chinese") -> "zh"
+                resName.contains("dub") -> "en"
+                resName.contains("sub") -> "ja"
+                else -> null
+            }
+            if (langCode != null) {
+                builder.setPreferredAudioLanguage(langCode)
+            }
+            if (qualityLabel.equals("Auto", ignoreCase = true) || targetHeight == Int.MAX_VALUE) {
+                if (onlyIfTrackUnselected) return
+                builder.clearVideoSizeConstraints()
+                builder.setForceHighestSupportedBitrate(false)
+            } else {
+                builder.setMaxVideoSize(maxWidth, maxHeight)
+                builder.setForceHighestSupportedBitrate(true)
+
+                val videoGroups = exoPlayer.currentTracks.groups.filter {
+                    it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO
+                }
+                var bestGroup: androidx.media3.common.Tracks.Group? = null
+                var bestTrackIdx = -1
+                var bestScore = Int.MIN_VALUE
+                for (group in videoGroups) {
+                    for (i in 0 until group.length) {
+                        if (!group.isTrackSupported(i)) continue
+                        val fmt = group.getTrackFormat(i)
+                        val h = fmt.height.takeIf { it > 0 } ?: continue
+                        val w = fmt.width.takeIf { it > 0 } ?: 0
+                        val effectiveRes = maxOf(h, (w * 9) / 16)
+                        val diff = kotlin.math.abs(effectiveRes - targetHeight)
+                        val withinCap = effectiveRes <= targetHeight + 40
+                        val score = (if (withinCap) 1_000_000 else 0) - diff * 10 + (fmt.bitrate.coerceAtLeast(0) / 100_000)
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestGroup = group
+                            bestTrackIdx = i
+                        }
+                    }
+                }
+                if (bestGroup != null && bestTrackIdx >= 0) {
+                    if (onlyIfTrackUnselected && bestGroup.isTrackSelected(bestTrackIdx)) {
+                        return
+                    }
+                    builder.setOverrideForType(
+                        androidx.media3.common.TrackSelectionOverride(bestGroup.mediaTrackGroup, bestTrackIdx)
+                    )
+                } else if (onlyIfTrackUnselected) {
+                    return
+                }
+            }
+            exoPlayer.trackSelectionParameters = builder.build()
+        } catch (_: Exception) {}
+    }
+
+    // Buffering listener + adaptive track lock when tracks load
     var isBuffering by remember { mutableStateOf(false) }
     DisposableEffect(exoPlayer) {
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = (state == androidx.media3.common.Player.STATE_BUFFERING)
+            }
+
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                val q = viewModel.selectedStream?.quality ?: "Auto"
+                applyVideoQualitySelection(q, onlyIfTrackUnselected = true)
             }
         }
         exoPlayer.addListener(listener)
@@ -818,55 +973,24 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     // Dynamic resolution constraint selector
+    var lastAppliedStreamUrl by remember { mutableStateOf("") }
+    var lastAppliedQuality by remember { mutableStateOf("") }
     LaunchedEffect(selectedStream) {
         val q = selectedStream?.quality ?: "Auto"
-        val (maxWidth, maxHeight) = when {
-            q.contains("4k", ignoreCase = true) || q.contains("2160") -> Pair(3840, 2160)
-            q.contains("2k", ignoreCase = true) || q.contains("1440") -> Pair(2560, 1440)
-            q.contains("1080") -> Pair(1920, 1080)
-            q.contains("720") -> Pair(1280, 720)
-            q.contains("480") -> Pair(854, 480)
-            q.contains("360") -> Pair(640, 360)
-            q.contains("240") -> Pair(426, 240)
-            else -> Pair(Integer.MAX_VALUE, Integer.MAX_VALUE)
-        }
+        applyVideoQualitySelection(q, onlyIfTrackUnselected = false)
         try {
-            val builder = exoPlayer.trackSelectionParameters.buildUpon()
-            builder.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false)
-            val resName = viewModel.selectedResource?.name?.lowercase() ?: ""
-            val langCode = when {
-                resName.contains("hindi") -> "hi"
-                resName.contains("english") -> "en"
-                resName.contains("tamil") -> "ta"
-                resName.contains("telugu") -> "te"
-                resName.contains("malayalam") -> "ml"
-                resName.contains("kannada") -> "kn"
-                resName.contains("marathi") -> "mr"
-                resName.contains("punjabi") -> "pa"
-                resName.contains("bengali") -> "bn"
-                resName.contains("japanese") -> "ja"
-                resName.contains("korean") -> "ko"
-                resName.contains("chinese") -> "zh"
-                resName.contains("dub") -> "en"
-                resName.contains("sub") -> "ja"
-                else -> null
+            val currentUrl = selectedStream?.url ?: ""
+            val sameUrlQualitySwitch = currentUrl.isNotEmpty() &&
+                currentUrl == lastAppliedStreamUrl &&
+                q != lastAppliedQuality &&
+                exoPlayer.playbackState != androidx.media3.common.Player.STATE_IDLE
+            lastAppliedStreamUrl = currentUrl
+            lastAppliedQuality = q
+            if (sameUrlQualitySwitch) {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                exoPlayer.seekTo(pos)
             }
-            if (langCode != null) {
-                builder.setPreferredAudioLanguage(langCode)
-            }
-            if (q == "Auto") {
-                builder.clearVideoSizeConstraints()
-                builder.setForceHighestSupportedBitrate(false)
-            } else {
-                builder.setMaxVideoSize(maxWidth, maxHeight)
-                // Force ExoPlayer to pick the highest possible quality within this cap immediately
-                // instead of waiting for adaptive bandwidth estimation to trigger a switch
-                builder.setForceHighestSupportedBitrate(true)
-            }
-            exoPlayer.trackSelectionParameters = builder.build()
-        } catch (e: Exception) {
-            // Log fallback or safety
-        }
+        } catch (_: Exception) {}
     }
 
     // Dynamic subtitle track sync (including embedded HLS text tracks for MX Player)
@@ -3054,7 +3178,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             Spacer(modifier = Modifier.height(6.dp))
                             val curEp = viewModel.currentEpisode
                             val epLabel = if (curEp != null) {
-                                val sStr = viewModel.selectedSeason.toString().padStart(2, '0')
+                                val sNum = curEp.seasonNumber.takeIf { it > 0 } ?: viewModel.selectedSeason
+                                val sStr = sNum.toString().padStart(2, '0')
                                 val eStr = curEp.episodeNumber.toString().padStart(2, '0')
                                 "S$sStr • E$eStr"
                             } else ""

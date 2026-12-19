@@ -587,8 +587,8 @@ fun rewriteStreamJson(jsonStr: String): String {
     val streamList = mutableListOf<Map<String, Any?>>()
     val serverStreamList = (parsed["streamList"] ?: parsed["streams"]) as? List<Map<String, Any?>>
     
-    // If serverStreamList has more than 2 items (Auto + multiple resolutions), use it directly
-    if (!serverStreamList.isNullOrEmpty() && serverStreamList.size > 2) {
+    // Use serverStreamList directly when present so we don't synthesize fake resolutions
+    if (!serverStreamList.isNullOrEmpty()) {
         streamList.addAll(serverStreamList)
     } else if (url.isNotEmpty()) {
         val parsedRes = if (resolutions.isNotEmpty()) {

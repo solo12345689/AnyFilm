@@ -648,11 +648,30 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 streamUrl.contains("laggedduringcutscene", ignoreCase = true) ||
                 streamUrl.contains("anipixcdn", ignoreCase = true)
 
-        if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
+        if (streamUrl.contains(".mpd", ignoreCase = true)) {
+            startDashDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, targetQuality = targetQuality)
+        } else if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
             startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality = targetQuality)
         } else {
             startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles)
         }
+    }
+
+    private fun buildFastDownloadClient(): okhttp3.OkHttpClient {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 48
+            maxRequestsPerHost = 24
+        }
+        return okhttp3.OkHttpClient.Builder()
+            .dns(com.example.data.network.AppDohDns)
+            .dispatcher(dispatcher)
+            .connectionPool(okhttp3.ConnectionPool(24, 5, java.util.concurrent.TimeUnit.MINUTES))
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
     }
 
     fun startDirectMp4Download(
@@ -680,15 +699,12 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
         val job = viewModelScope.launch(Dispatchers.IO) {
             val currentJob = coroutineContext[Job]
-            val client = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .build()
+            val client = buildFastDownloadClient()
 
             val headersBuilder = okhttp3.Headers.Builder()
-                .add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .add("User-Agent", "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)")
+                .add("Accept", "*/*")
+                .add("Accept-Encoding", "identity")
             if (cookies.isNotBlank()) {
                 val actualCookies = mutableListOf<String>()
                 cookies.split(";").forEach { rawPair ->
@@ -707,6 +723,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             }
             val baseHeaders = headersBuilder.build()
 
+            var redirectedToHlsUrl: String? = null
+            var redirectedToDashUrl: String? = null
             try {
                 val activeItem = ActiveDownload(
                     id = downloadId,
@@ -725,6 +743,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                 var completed = false
                 var lastUiUpdateMs = 0L
+                var prematureEofRetries = 0
 
                 while (!completed && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
                     while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
@@ -741,6 +760,9 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     }
 
                     var pausedDuringStream = false
+                    var retryPrematureEof = false
+                    var parallelTargetUrl: String? = null
+                    var parallelTotalBytes = 0L
                     client.newCall(reqBuilder.build()).execute().use { resp ->
                         if (resp.code == 416 && existingBytes > 0L) {
                             completed = true
@@ -750,11 +772,42 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                             throw Exception("HTTP ${resp.code} downloading video")
                         }
 
+                        val finalUrl = resp.request.url.toString()
+                        val contentType = resp.header("Content-Type")?.lowercase() ?: ""
+                        if (finalUrl.contains(".mpd", ignoreCase = true) ||
+                            contentType.contains("dash+xml")
+                        ) {
+                            redirectedToDashUrl = finalUrl
+                            return@use
+                        }
+                        if (finalUrl.contains(".m3u8", ignoreCase = true) ||
+                            contentType.contains("mpegurl") ||
+                            contentType.contains("m3u8")
+                        ) {
+                            redirectedToHlsUrl = finalUrl
+                            return@use
+                        }
+                        if (contentType.startsWith("text/") ||
+                            contentType.contains("html") ||
+                            contentType.contains("json") ||
+                            contentType.contains("xml")
+                        ) {
+                            throw Exception("Server returned non-video response ($contentType)")
+                        }
+
                         val isPartial = resp.code == 206
                         val body = resp.body ?: throw Exception("Empty response body")
                         val contentLen = body.contentLength()
                         val startOffset = if (isPartial) existingBytes else 0L
                         val totalBytes = if (contentLen > 0L) startOffset + contentLen else 0L
+
+                        if (totalBytes >= 4L * 1024L * 1024L &&
+                            resp.header("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                        ) {
+                            parallelTargetUrl = finalUrl
+                            parallelTotalBytes = totalBytes
+                            return@use
+                        }
 
                         if (!isPartial && partFile.exists()) {
                             partFile.delete()
@@ -765,8 +818,9 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                         var downloadedBytes = startOffset
                         body.byteStream().use { input ->
-                            java.io.FileOutputStream(partFile, isPartial).use { out ->
-                                val buffer = ByteArray(32 * 1024)
+                            java.io.BufferedOutputStream(java.io.FileOutputStream(partFile, isPartial), 256 * 1024).use { out ->
+                                val buffer = ByteArray(256 * 1024)
+                                var checkedMagic = startOffset > 0L
                                 while (currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
                                     if (pausedInAppDownloads[downloadId] == true) {
                                         pausedDuringStream = true
@@ -774,8 +828,35 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                                     }
                                     val read = input.read(buffer)
                                     if (read == -1) {
-                                        completed = true
+                                        if (totalBytes > 0L && downloadedBytes < totalBytes) {
+                                            if (prematureEofRetries < 5) {
+                                                prematureEofRetries++
+                                                retryPrematureEof = true
+                                            } else {
+                                                throw Exception("Download truncated at ${downloadedBytes / 1024}KB / ${totalBytes / 1024}KB")
+                                            }
+                                        } else {
+                                            completed = true
+                                        }
                                         break
+                                    }
+                                    if (!checkedMagic && read > 0) {
+                                        checkedMagic = true
+                                        val head = String(buffer, 0, minOf(read, 256), Charsets.UTF_8).trimStart()
+                                        if (head.contains("<MPD", ignoreCase = true)) {
+                                            redirectedToDashUrl = finalUrl
+                                            break
+                                        }
+                                        if (head.startsWith("#EXTM3U", ignoreCase = true)) {
+                                            redirectedToHlsUrl = finalUrl
+                                            break
+                                        }
+                                        if (head.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                                            head.startsWith("<html", ignoreCase = true) ||
+                                            head.startsWith("{")
+                                        ) {
+                                            throw Exception("Server returned error page instead of video")
+                                        }
                                     }
                                     out.write(buffer, 0, read)
                                     downloadedBytes += read
@@ -804,12 +885,184 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
 
-                    if (pausedDuringStream) {
+                    if (parallelTargetUrl != null && parallelTotalBytes > 0L) {
+                        val pUrl = parallelTargetUrl!!
+                        val pTotal = parallelTotalBytes
+                        val startOffset = existingBytes.coerceAtMost(pTotal)
+                        if (!partFile.exists()) partFile.createNewFile()
+                        val hostLower = try { java.net.URL(pUrl).host.lowercase() } catch (_: Exception) { "" }
+                        val isPacedCdn = hostLower.contains("hakunaymatata.com") && hostLower != "sacdn.hakunaymatata.com"
+                        val chunkSize = if (isPacedCdn) 512L * 1024L else 1024L * 1024L
+                        val workerCount = if (isPacedCdn) 10 else 8
+                        val maxBufferedChunks = if (isPacedCdn) 32 else 16
+                        val remainingBytes = (pTotal - startOffset).coerceAtLeast(0L)
+                        val totalChunks = if (remainingBytes > 0L) ((remainingBytes + chunkSize - 1L) / chunkSize).toInt() else 0
+                        val nextIdx = java.util.concurrent.atomic.AtomicInteger(0)
+                        val writeIdxRef = java.util.concurrent.atomic.AtomicInteger(0)
+                        val readyMap = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
+                        var downloadedBytes = startOffset
+                        var checkedMagic = startOffset > 0L
+
+                        java.io.BufferedOutputStream(java.io.FileOutputStream(partFile, startOffset > 0L), 256 * 1024).use { out ->
+                            kotlinx.coroutines.coroutineScope {
+                                val workers = (0 until minOf(workerCount, totalChunks.coerceAtLeast(1))).map {
+                                    this.launch(Dispatchers.IO) {
+                                        while (currentJob?.isActive == true && !isDownloadCancelled(downloadId) &&
+                                            pausedInAppDownloads[downloadId] != true
+                                        ) {
+                                            while (nextIdx.get() - writeIdxRef.get() >= maxBufferedChunks &&
+                                                currentJob?.isActive == true && !isDownloadCancelled(downloadId) &&
+                                                pausedInAppDownloads[downloadId] != true
+                                            ) {
+                                                kotlinx.coroutines.delay(15)
+                                            }
+                                            if (currentJob?.isActive != true || isDownloadCancelled(downloadId) || pausedInAppDownloads[downloadId] == true) break
+                                            val idx = nextIdx.getAndIncrement()
+                                            if (idx >= totalChunks) break
+                                            val s = startOffset + idx.toLong() * chunkSize
+                                            val e = minOf(s + chunkSize - 1L, pTotal - 1L)
+                                            var bytes: ByteArray? = null
+                                            var lastErr: Exception? = null
+                                            for (attempt in 1..5) {
+                                                try {
+                                                    val rReq = okhttp3.Request.Builder()
+                                                        .url(pUrl)
+                                                        .headers(baseHeaders)
+                                                        .header("Range", "bytes=$s-$e")
+                                                        .build()
+                                                    client.newCall(rReq).execute().use { rResp ->
+                                                        if (rResp.code != 206 && rResp.code != 200) {
+                                                            throw Exception("HTTP ${rResp.code}")
+                                                        }
+                                                        bytes = rResp.body?.bytes() ?: throw Exception("Empty chunk")
+                                                    }
+                                                    break
+                                                } catch (ex: Exception) {
+                                                    lastErr = ex
+                                                    if (attempt < 5) kotlinx.coroutines.delay(300L * attempt)
+                                                }
+                                            }
+                                            readyMap[idx] = bytes ?: throw (lastErr ?: Exception("Chunk download failed"))
+                                        }
+                                    }
+                                }
+                                var writeIdx = 0
+                                while (writeIdx < totalChunks && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                                    if (pausedInAppDownloads[downloadId] == true) {
+                                        pausedDuringStream = true
+                                        break
+                                    }
+                                    val bytes = readyMap.remove(writeIdx)
+                                    if (bytes == null) {
+                                        if (workers.all { it.isCompleted }) break
+                                        kotlinx.coroutines.delay(10)
+                                        continue
+                                    }
+                                    if (!checkedMagic && bytes.isNotEmpty()) {
+                                        checkedMagic = true
+                                        val head = String(bytes, 0, minOf(bytes.size, 256), Charsets.UTF_8).trimStart()
+                                        if (head.contains("<MPD", ignoreCase = true)) {
+                                            redirectedToDashUrl = pUrl
+                                            break
+                                        }
+                                        if (head.startsWith("#EXTM3U", ignoreCase = true)) {
+                                            redirectedToHlsUrl = pUrl
+                                            break
+                                        }
+                                    }
+                                    out.write(bytes)
+                                    downloadedBytes += bytes.size
+                                    writeIdx++
+                                    writeIdxRef.set(writeIdx)
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUiUpdateMs >= 250L || writeIdx == totalChunks) {
+                                        lastUiUpdateMs = now
+                                        val progress = ((downloadedBytes * 100L) / pTotal).toInt().coerceIn(0, 99)
+                                        withContext(Dispatchers.Main) {
+                                            inAppDownloads = inAppDownloads.map {
+                                                if (it.id == downloadId) {
+                                                    it.copy(
+                                                        progress = progress,
+                                                        downloadedBytes = downloadedBytes,
+                                                        totalBytes = pTotal
+                                                    )
+                                                } else it
+                                            }
+                                        }
+                                    }
+                                }
+                                workers.forEach { it.cancel() }
+                            }
+                            out.flush()
+                        }
+                        if (!pausedDuringStream && redirectedToDashUrl == null && redirectedToHlsUrl == null && downloadedBytes >= pTotal) {
+                            completed = true
+                        }
+                    }
+
+                    if (redirectedToHlsUrl != null || redirectedToDashUrl != null) {
+                        break
+                    }
+                    if (pausedDuringStream || retryPrematureEof) {
+                        if (retryPrematureEof) kotlinx.coroutines.delay(500)
                         continue
                     }
                 }
 
-                if (completed && currentJob?.isActive == true && !isDownloadCancelled(downloadId) && partFile.exists() && partFile.length() > 0L) {
+                val dashUrl = redirectedToDashUrl
+                if (dashUrl != null && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                    if (partFile.exists()) partFile.delete()
+                    withContext(Dispatchers.Main) {
+                        inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                    }
+                    startDashDownload(context, subject, safeTitle, dashUrl, cookies, subtitles)
+                    return@launch
+                }
+
+                val hlsUrl = redirectedToHlsUrl
+                if (hlsUrl != null && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                    if (partFile.exists()) partFile.delete()
+                    withContext(Dispatchers.Main) {
+                        inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                    }
+                    startHlsDownload(context, subject, safeTitle, hlsUrl, cookies, subtitles)
+                    return@launch
+                }
+
+                if (completed && currentJob?.isActive == true && !isDownloadCancelled(downloadId) && partFile.exists()) {
+                    if (partFile.length() < 64L * 1024L) {
+                        android.util.Log.w("DownloadsViewModel", "OkHttp produced ${partFile.length()} bytes for $streamUrl; retrying via HttpURLConnection")
+                        partFile.delete()
+                        downloadViaHttpUrlConnection(
+                            streamUrl = streamUrl,
+                            baseHeaders = baseHeaders,
+                            partFile = partFile,
+                            downloadId = downloadId,
+                            currentJob = currentJob,
+                            onProgress = { progress, downloadedBytes, totalBytes ->
+                                val now = System.currentTimeMillis()
+                                if (now - lastUiUpdateMs >= 350L) {
+                                    lastUiUpdateMs = now
+                                    withContext(Dispatchers.Main) {
+                                        inAppDownloads = inAppDownloads.map {
+                                            if (it.id == downloadId) {
+                                                it.copy(
+                                                    progress = progress,
+                                                    downloadedBytes = downloadedBytes,
+                                                    totalBytes = totalBytes
+                                                )
+                                            } else it
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    val actualBytes = if (partFile.exists()) partFile.length() else 0L
+                    if (actualBytes < 64L * 1024L) {
+                        if (partFile.exists()) partFile.delete()
+                        throw Exception("Downloaded file is empty or invalid ($actualBytes bytes)")
+                    }
                     if (targetFile.exists()) targetFile.delete()
                     partFile.renameTo(targetFile)
                     withContext(Dispatchers.Main) {
@@ -837,6 +1090,592 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         inAppDownloadJobs[downloadId] = job
+    }
+
+    private suspend fun downloadViaHttpUrlConnection(
+        streamUrl: String,
+        baseHeaders: okhttp3.Headers,
+        partFile: File,
+        downloadId: Long,
+        currentJob: Job?,
+        onProgress: suspend (progress: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
+    ) {
+        var currentUrl = streamUrl
+        var redirects = 0
+        var conn: java.net.HttpURLConnection? = null
+        while (redirects < 5) {
+            val c = (java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 45_000
+                instanceFollowRedirects = false
+                for (i in 0 until baseHeaders.size) {
+                    setRequestProperty(baseHeaders.name(i), baseHeaders.value(i))
+                }
+            }
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location")
+                c.disconnect()
+                if (loc.isNullOrBlank()) throw Exception("Redirect with empty Location (HTTP $code)")
+                currentUrl = java.net.URL(java.net.URL(currentUrl), loc).toString()
+                redirects++
+                continue
+            }
+            conn = c
+            break
+        }
+        val activeConn = conn ?: throw Exception("Too many redirects downloading video")
+        try {
+            val code = activeConn.responseCode
+            if (code !in 200..299) {
+                throw Exception("HTTP $code downloading video")
+            }
+            val contentType = activeConn.contentType?.lowercase() ?: ""
+            if (contentType.startsWith("text/") ||
+                contentType.contains("html") ||
+                contentType.contains("json") ||
+                contentType.contains("xml")
+            ) {
+                throw Exception("Server returned non-video response ($contentType)")
+            }
+            val totalBytes = activeConn.contentLengthLong.takeIf { it > 0L } ?: 0L
+            if (!partFile.exists()) partFile.createNewFile()
+            var downloadedBytes = 0L
+            activeConn.inputStream.use { input ->
+                java.io.FileOutputStream(partFile, false).use { out ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                        while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                            kotlinx.coroutines.delay(250)
+                        }
+                        if (currentJob?.isActive != true || isDownloadCancelled(downloadId)) break
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        out.write(buffer, 0, read)
+                        downloadedBytes += read
+                        val progress = if (totalBytes > 0L) {
+                            ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                        } else 0
+                        onProgress(progress, downloadedBytes, totalBytes)
+                    }
+                    out.flush()
+                }
+            }
+        } finally {
+            activeConn.disconnect()
+        }
+    }
+
+    fun startDashDownload(
+        context: Context,
+        subject: MovieSubject,
+        safeTitle: String,
+        mpdUrl: String,
+        cookies: String = "",
+        subtitles: List<SubtitleItem> = emptyList(),
+        targetQuality: String? = null
+    ) {
+        val downloadId = nextInAppDownloadId.incrementAndGet()
+        val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
+        val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
+
+        val baseAnyFilmDir = getDownloadStorageDir(context)
+        val showDir = File(baseAnyFilmDir, safeShowName)
+        if (!showDir.exists()) showDir.mkdirs()
+        val epDir = getEpisodeStorageDir(context, safeShowName, cleanTitle)
+        val targetFile = File(epDir, "$cleanTitle.mp4")
+        val partFile = File(epDir, "$cleanTitle.mp4.part")
+        val videoTmpFile = File(epDir, "$cleanTitle.video.m4s.tmp")
+        val audioTmpFile = File(epDir, "$cleanTitle.audio.m4s.tmp")
+        inAppPartFiles[downloadId] = partFile
+
+        downloadShowPosterOnce(safeShowName, subject.poster, showDir)
+        downloadAllSubtitles(epDir, cleanTitle, subtitles)
+
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            val currentJob = coroutineContext[Job]
+            val client = buildFastDownloadClient()
+
+            val headersBuilder = okhttp3.Headers.Builder()
+                .add("User-Agent", "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)")
+                .add("Accept", "*/*")
+                .add("Accept-Encoding", "identity")
+            if (cookies.isNotBlank()) {
+                val actualCookies = mutableListOf<String>()
+                cookies.split(";").forEach { rawPair ->
+                    val pair = rawPair.trim()
+                    if (pair.isNotEmpty()) {
+                        val lower = pair.lowercase()
+                        when {
+                            lower.startsWith("user-agent=") -> headersBuilder.set("User-Agent", pair.substringAfter("=").trim())
+                            lower.startsWith("referer=") -> headersBuilder.set("Referer", pair.substringAfter("=").trim())
+                            lower.startsWith("origin=") -> headersBuilder.set("Origin", pair.substringAfter("=").trim())
+                            else -> actualCookies.add(pair)
+                        }
+                    }
+                }
+                if (actualCookies.isNotEmpty()) headersBuilder.add("Cookie", actualCookies.joinToString("; "))
+            }
+            val baseHeaders = headersBuilder.build()
+
+            try {
+                val activeItem = ActiveDownload(
+                    id = downloadId,
+                    title = safeTitle,
+                    progress = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                    status = android.app.DownloadManager.STATUS_RUNNING,
+                    reason = 0,
+                    url = mpdUrl,
+                    posterUrl = subject.poster
+                )
+                withContext(Dispatchers.Main) {
+                    inAppDownloads = inAppDownloads + activeItem
+                }
+
+                val mpdResp = client.newCall(
+                    okhttp3.Request.Builder().url(mpdUrl).headers(baseHeaders).build()
+                ).execute()
+                val mpdXml = mpdResp.use { r ->
+                    if (!r.isSuccessful) throw Exception("HTTP ${r.code} fetching MPD manifest")
+                    r.body?.string() ?: throw Exception("Empty MPD manifest")
+                }
+                val finalMpdUrl = mpdResp.request.url.toString()
+
+                val parsed = parseMpdManifest(mpdXml, finalMpdUrl, targetQuality)
+                if (parsed.videoSegments.isEmpty() && parsed.singleFileVideoUrl != null && parsed.audioSegments.isEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                    }
+                    startDirectMp4Download(context, subject, safeTitle, parsed.singleFileVideoUrl, cookies, subtitles)
+                    return@launch
+                }
+                if (parsed.videoSegments.isEmpty()) {
+                    throw Exception("No downloadable video segments found in MPD")
+                }
+
+                val totalSegments = parsed.videoSegments.size + parsed.audioSegments.size
+                var completedSegments = 0
+                var downloadedBytes = 0L
+                var lastUiUpdateMs = 0L
+
+                suspend fun downloadTrackSegments(urls: List<String>, outFile: File) {
+                    if (outFile.exists()) outFile.delete()
+                    outFile.createNewFile()
+                    java.io.BufferedOutputStream(java.io.FileOutputStream(outFile, false), 256 * 1024).use { out ->
+                        val nextIdx = java.util.concurrent.atomic.AtomicInteger(0)
+                        val writeIdxRef = java.util.concurrent.atomic.AtomicInteger(0)
+                        val readyMap = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
+                        kotlinx.coroutines.coroutineScope {
+                            val workers = (0 until minOf(12, urls.size)).map {
+                                this.launch(Dispatchers.IO) {
+                                    while (currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                                        while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                                            kotlinx.coroutines.delay(250)
+                                        }
+                                        while (nextIdx.get() - writeIdxRef.get() >= 24 &&
+                                            currentJob?.isActive == true && !isDownloadCancelled(downloadId)
+                                        ) {
+                                            kotlinx.coroutines.delay(15)
+                                        }
+                                        if (currentJob?.isActive != true || isDownloadCancelled(downloadId)) break
+                                        val idx = nextIdx.getAndIncrement()
+                                        if (idx >= urls.size) break
+                                        val segUrl = urls[idx]
+                                        var segBytes: ByteArray? = null
+                                        var lastErr: Exception? = null
+                                        for (attempt in 1..3) {
+                                            try {
+                                                client.newCall(
+                                                    okhttp3.Request.Builder().url(segUrl).headers(baseHeaders).build()
+                                                ).execute().use { segResp ->
+                                                    if (!segResp.isSuccessful) throw Exception("HTTP ${segResp.code} segment")
+                                                    segBytes = segResp.body?.bytes() ?: throw Exception("Empty segment")
+                                                }
+                                                break
+                                            } catch (e: Exception) {
+                                                lastErr = e
+                                                if (attempt < 3) kotlinx.coroutines.delay(300L * attempt)
+                                            }
+                                        }
+                                        readyMap[idx] = segBytes ?: throw (lastErr ?: Exception("Failed to download DASH segment"))
+                                    }
+                                }
+                            }
+                            var writeIdx = 0
+                            while (writeIdx < urls.size && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                                val bytes = readyMap.remove(writeIdx)
+                                if (bytes == null) {
+                                    if (workers.all { it.isCompleted }) break
+                                    kotlinx.coroutines.delay(15)
+                                    continue
+                                }
+                                out.write(bytes)
+                                downloadedBytes += bytes.size
+                                completedSegments++
+                                writeIdx++
+                                writeIdxRef.set(writeIdx)
+
+                                val now = System.currentTimeMillis()
+                                if (now - lastUiUpdateMs >= 250L || completedSegments == totalSegments) {
+                                    lastUiUpdateMs = now
+                                    val progress = ((completedSegments * 94L) / totalSegments.coerceAtLeast(1)).toInt().coerceIn(0, 94)
+                                    val estTotal = if (completedSegments > 0) (downloadedBytes * totalSegments) / completedSegments else 0L
+                                    withContext(Dispatchers.Main) {
+                                        inAppDownloads = inAppDownloads.map {
+                                            if (it.id == downloadId) {
+                                                it.copy(
+                                                    progress = progress,
+                                                    downloadedBytes = downloadedBytes,
+                                                    totalBytes = estTotal
+                                                )
+                                            } else it
+                                        }
+                                    }
+                                }
+                            }
+                            workers.forEach { it.cancel() }
+                        }
+                        out.flush()
+                    }
+                }
+
+                downloadTrackSegments(parsed.videoSegments, videoTmpFile)
+                if (parsed.audioSegments.isNotEmpty() && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                    downloadTrackSegments(parsed.audioSegments, audioTmpFile)
+                }
+
+                if (currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                    withContext(Dispatchers.Main) {
+                        inAppDownloads = inAppDownloads.map {
+                            if (it.id == downloadId) it.copy(progress = 96) else it
+                        }
+                    }
+                    if (partFile.exists()) partFile.delete()
+                    muxDashTracksToMp4(
+                        videoFile = videoTmpFile,
+                        audioFile = audioTmpFile.takeIf { parsed.audioSegments.isNotEmpty() && it.exists() && it.length() > 0L },
+                        outputFile = partFile
+                    )
+
+                    val actualBytes = if (partFile.exists()) partFile.length() else 0L
+                    if (actualBytes < 64L * 1024L) {
+                        if (partFile.exists()) partFile.delete()
+                        throw Exception("Downloaded file is empty or invalid ($actualBytes bytes)")
+                    }
+                    if (targetFile.exists()) targetFile.delete()
+                    partFile.renameTo(targetFile)
+                    withContext(Dispatchers.Main) {
+                        inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                        scanDownloadedFiles()
+                        safeToast(context, "Download complete: $safeTitle")
+                    }
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                if (partFile.exists()) partFile.delete()
+                withContext(Dispatchers.Main) {
+                    inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("DownloadsViewModel", "DASH download failed for $safeTitle", e)
+                if (partFile.exists()) partFile.delete()
+                withContext(Dispatchers.Main) {
+                    inAppDownloads = inAppDownloads.filter { it.id != downloadId }
+                    safeToast(context, "Download failed: ${e.message}")
+                }
+            } finally {
+                if (videoTmpFile.exists()) videoTmpFile.delete()
+                if (audioTmpFile.exists()) audioTmpFile.delete()
+                inAppDownloadJobs.remove(downloadId)
+                pausedInAppDownloads.remove(downloadId)
+                inAppPartFiles.remove(downloadId)
+            }
+        }
+        inAppDownloadJobs[downloadId] = job
+    }
+
+    private data class ParsedDashTracks(
+        val videoSegments: List<String>,
+        val audioSegments: List<String>,
+        val singleFileVideoUrl: String? = null
+    )
+
+    private data class DashRepCandidate(
+        val id: String,
+        val bandwidth: Long,
+        val height: Int,
+        val isVideo: Boolean,
+        val isAudio: Boolean,
+        val baseUrl: String,
+        val segmentTemplate: org.w3c.dom.Element?,
+        val segmentList: org.w3c.dom.Element?
+    )
+
+    private fun parseMpdManifest(mpdXml: String, mpdUrl: String, targetQuality: String?): ParsedDashTracks {
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = false
+        val doc = factory.newDocumentBuilder().parse(java.io.ByteArrayInputStream(mpdXml.toByteArray(Charsets.UTF_8)))
+        val mpdEl = doc.documentElement
+        val mpdDurationSec = parseIso8601DurationSeconds(mpdEl.getAttribute("mediaPresentationDuration"))
+
+        fun resolveBase(parentUrl: String, container: org.w3c.dom.Element): String {
+            var res = parentUrl
+            val children = container.childNodes
+            for (i in 0 until children.length) {
+                val n = children.item(i)
+                if (n is org.w3c.dom.Element && n.tagName.endsWith("BaseURL")) {
+                    val txt = n.textContent?.trim().orEmpty()
+                    if (txt.isNotEmpty()) {
+                        res = java.net.URL(java.net.URL(res), txt).toString()
+                    }
+                    break
+                }
+            }
+            return res
+        }
+
+        fun directChild(container: org.w3c.dom.Element, name: String): org.w3c.dom.Element? {
+            val children = container.childNodes
+            for (i in 0 until children.length) {
+                val n = children.item(i)
+                if (n is org.w3c.dom.Element && (n.tagName == name || n.tagName.endsWith(":$name"))) {
+                    return n
+                }
+            }
+            return null
+        }
+
+        val mpdBase = resolveBase(mpdUrl, mpdEl)
+        val candidates = mutableListOf<DashRepCandidate>()
+        var periodDurationSec = mpdDurationSec
+
+        val periodNodes = mpdEl.getElementsByTagName("Period")
+        if (periodNodes.length > 0) {
+            val periodEl = periodNodes.item(0) as org.w3c.dom.Element
+            val pDur = parseIso8601DurationSeconds(periodEl.getAttribute("duration"))
+            if (pDur > 0.0) periodDurationSec = pDur
+            val periodBase = resolveBase(mpdBase, periodEl)
+            val periodSegTpl = directChild(periodEl, "SegmentTemplate")
+
+            val adaptNodes = periodEl.getElementsByTagName("AdaptationSet")
+            for (aIdx in 0 until adaptNodes.length) {
+                val adaptEl = adaptNodes.item(aIdx) as org.w3c.dom.Element
+                val adaptBase = resolveBase(periodBase, adaptEl)
+                val adaptMime = adaptEl.getAttribute("mimeType").lowercase()
+                val adaptContent = adaptEl.getAttribute("contentType").lowercase()
+                val adaptSegTpl = directChild(adaptEl, "SegmentTemplate") ?: periodSegTpl
+                val adaptSegList = directChild(adaptEl, "SegmentList")
+
+                val repNodes = adaptEl.getElementsByTagName("Representation")
+                for (rIdx in 0 until repNodes.length) {
+                    val repEl = repNodes.item(rIdx) as org.w3c.dom.Element
+                    val repBase = resolveBase(adaptBase, repEl)
+                    val repMime = repEl.getAttribute("mimeType").lowercase().ifEmpty { adaptMime }
+                    val codecs = repEl.getAttribute("codecs").lowercase().ifEmpty { adaptEl.getAttribute("codecs").lowercase() }
+                    val height = repEl.getAttribute("height").toIntOrNull()
+                        ?: adaptEl.getAttribute("height").toIntOrNull() ?: 0
+                    val bandwidth = repEl.getAttribute("bandwidth").toLongOrNull() ?: 0L
+                    val repId = repEl.getAttribute("id")
+
+                    val isVideo = repMime.startsWith("video/") || adaptContent == "video" || height > 0 ||
+                        codecs.startsWith("avc") || codecs.startsWith("hev") || codecs.startsWith("hvc") || codecs.startsWith("vp9") || codecs.startsWith("av01")
+                    val isAudio = !isVideo && (repMime.startsWith("audio/") || adaptContent == "audio" ||
+                        codecs.startsWith("mp4a") || codecs.startsWith("opus") || codecs.startsWith("ec-3") || codecs.startsWith("ac-3"))
+
+                    candidates.add(
+                        DashRepCandidate(
+                            id = repId,
+                            bandwidth = bandwidth,
+                            height = height,
+                            isVideo = isVideo,
+                            isAudio = isAudio,
+                            baseUrl = repBase,
+                            segmentTemplate = directChild(repEl, "SegmentTemplate") ?: adaptSegTpl,
+                            segmentList = directChild(repEl, "SegmentList") ?: adaptSegList
+                        )
+                    )
+                }
+            }
+        }
+
+        val targetHeight = targetQuality?.filter { it.isDigit() }?.toIntOrNull()
+        val videoReps = candidates.filter { it.isVideo }
+        val selectedVideo = if (targetHeight != null) {
+            videoReps.minByOrNull { kotlin.math.abs(it.height - targetHeight) * 10_000_000L - it.bandwidth }
+        } else {
+            videoReps.maxByOrNull { it.height * 10_000_000L + it.bandwidth }
+        }
+        val selectedAudio = candidates.filter { it.isAudio }.maxByOrNull { it.bandwidth }
+
+        fun buildSegments(rep: DashRepCandidate?): Pair<List<String>, String?> {
+            if (rep == null) return emptyList<String>() to null
+            val tpl = rep.segmentTemplate
+            if (tpl != null) {
+                val urls = mutableListOf<String>()
+                val initAttr = tpl.getAttribute("initialization")
+                if (initAttr.isNotEmpty()) {
+                    urls.add(java.net.URL(java.net.URL(rep.baseUrl), expandDashTemplate(initAttr, rep.id, rep.bandwidth, 0L, 0L)).toString())
+                }
+                val mediaAttr = tpl.getAttribute("media")
+                val timescale = tpl.getAttribute("timescale").toLongOrNull()?.coerceAtLeast(1L) ?: 1L
+                val startNum = tpl.getAttribute("startNumber").toLongOrNull() ?: 1L
+                val timeline = directChild(tpl, "SegmentTimeline")
+                if (timeline != null && mediaAttr.isNotEmpty()) {
+                    var currentTime = 0L
+                    var currentNum = startNum
+                    val sNodes = timeline.getElementsByTagName("S")
+                    for (i in 0 until sNodes.length) {
+                        val sEl = sNodes.item(i) as org.w3c.dom.Element
+                        val tAttr = sEl.getAttribute("t").toLongOrNull()
+                        if (tAttr != null) currentTime = tAttr
+                        val dAttr = sEl.getAttribute("d").toLongOrNull() ?: 0L
+                        val rAttr = sEl.getAttribute("r").toLongOrNull() ?: 0L
+                        val repeat = rAttr.coerceAtLeast(0L)
+                        for (repIdx in 0..repeat) {
+                            urls.add(java.net.URL(java.net.URL(rep.baseUrl), expandDashTemplate(mediaAttr, rep.id, rep.bandwidth, currentNum, currentTime)).toString())
+                            currentTime += dAttr
+                            currentNum++
+                        }
+                    }
+                    return urls to null
+                }
+                val segDur = tpl.getAttribute("duration").toLongOrNull() ?: 0L
+                if (segDur > 0L && periodDurationSec > 0.0 && mediaAttr.isNotEmpty()) {
+                    val count = kotlin.math.ceil((periodDurationSec * timescale) / segDur.toDouble()).toLong().coerceAtLeast(1L)
+                    for (idx in 0 until count) {
+                        val num = startNum + idx
+                        val timeVal = idx * segDur
+                        urls.add(java.net.URL(java.net.URL(rep.baseUrl), expandDashTemplate(mediaAttr, rep.id, rep.bandwidth, num, timeVal)).toString())
+                    }
+                    return urls to null
+                }
+            }
+            val sList = rep.segmentList
+            if (sList != null) {
+                val urls = mutableListOf<String>()
+                val initEl = directChild(sList, "Initialization")
+                val initSrc = initEl?.getAttribute("sourceURL").orEmpty()
+                if (initSrc.isNotEmpty()) {
+                    urls.add(java.net.URL(java.net.URL(rep.baseUrl), initSrc).toString())
+                }
+                val segUrlNodes = sList.getElementsByTagName("SegmentURL")
+                for (i in 0 until segUrlNodes.length) {
+                    val el = segUrlNodes.item(i) as org.w3c.dom.Element
+                    val m = el.getAttribute("media")
+                    if (m.isNotEmpty()) {
+                        urls.add(java.net.URL(java.net.URL(rep.baseUrl), m).toString())
+                    }
+                }
+                return urls to null
+            }
+            if (rep.baseUrl != mpdUrl) {
+                return emptyList<String>() to rep.baseUrl
+            }
+            return emptyList<String>() to null
+        }
+
+        val (vSegs, singleUrl) = buildSegments(selectedVideo)
+        val (aSegs, _) = buildSegments(selectedAudio)
+        return ParsedDashTracks(vSegs, aSegs, singleUrl)
+    }
+
+    private fun expandDashTemplate(template: String, repId: String, bandwidth: Long, number: Long, time: Long): String {
+        var out = template
+            .replace("\$RepresentationID\$", repId)
+            .replace("\$Bandwidth\$", bandwidth.toString())
+            .replace("\$Number\$", number.toString())
+            .replace("\$Time\$", time.toString())
+        val fmtRegex = Regex("""[$]Number%0(\d+)d[$]""")
+        out = fmtRegex.replace(out) { m ->
+            val width = m.groupValues[1].toIntOrNull() ?: 1
+            String.format(java.util.Locale.US, "%0${width}d", number)
+        }
+        return out
+    }
+
+    private fun parseIso8601DurationSeconds(raw: String?): Double {
+        if (raw.isNullOrBlank()) return 0.0
+        val regex = Regex("""^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$""")
+        val m = regex.find(raw.trim()) ?: return 0.0
+        val h = m.groupValues[1].toDoubleOrNull() ?: 0.0
+        val min = m.groupValues[2].toDoubleOrNull() ?: 0.0
+        val s = m.groupValues[3].toDoubleOrNull() ?: 0.0
+        return h * 3600.0 + min * 60.0 + s
+    }
+
+    private fun muxDashTracksToMp4(videoFile: File, audioFile: File?, outputFile: File) {
+        val videoExtractor = android.media.MediaExtractor()
+        val audioExtractor = if (audioFile != null) android.media.MediaExtractor() else null
+        var muxer: android.media.MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            var vSrcTrack = -1
+            for (i in 0 until videoExtractor.trackCount) {
+                val fmt = videoExtractor.getTrackFormat(i)
+                val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("video/")) {
+                    vSrcTrack = i
+                    break
+                }
+            }
+            if (vSrcTrack == -1 && videoExtractor.trackCount > 0) vSrcTrack = 0
+            if (vSrcTrack == -1) throw Exception("No video track found in DASH stream")
+            videoExtractor.selectTrack(vSrcTrack)
+
+            var aSrcTrack = -1
+            if (audioExtractor != null && audioFile != null) {
+                audioExtractor.setDataSource(audioFile.absolutePath)
+                for (i in 0 until audioExtractor.trackCount) {
+                    val fmt = audioExtractor.getTrackFormat(i)
+                    val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                    if (mime.startsWith("audio/")) {
+                        aSrcTrack = i
+                        break
+                    }
+                }
+                if (aSrcTrack == -1 && audioExtractor.trackCount > 0) aSrcTrack = 0
+                if (aSrcTrack != -1) audioExtractor.selectTrack(aSrcTrack)
+            }
+
+            muxer = android.media.MediaMuxer(outputFile.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val vMuxTrack = muxer.addTrack(videoExtractor.getTrackFormat(vSrcTrack))
+            val aMuxTrack = if (audioExtractor != null && aSrcTrack != -1) {
+                muxer.addTrack(audioExtractor.getTrackFormat(aSrcTrack))
+            } else -1
+            muxer.start()
+            muxerStarted = true
+
+            val buffer = java.nio.ByteBuffer.allocateDirect(1024 * 1024)
+            val info = android.media.MediaCodec.BufferInfo()
+
+            fun copyTrack(extractor: android.media.MediaExtractor, muxTrack: Int) {
+                var lastPts = -1L
+                while (true) {
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    info.offset = 0
+                    info.size = size
+                    val rawPts = extractor.sampleTime
+                    info.presentationTimeUs = if (rawPts <= lastPts) lastPts + 1L else rawPts
+                    lastPts = info.presentationTimeUs
+                    info.flags = extractor.sampleFlags
+                    muxer.writeSampleData(muxTrack, buffer, info)
+                    extractor.advance()
+                }
+            }
+
+            copyTrack(videoExtractor, vMuxTrack)
+            if (audioExtractor != null && aMuxTrack != -1) {
+                copyTrack(audioExtractor, aMuxTrack)
+            }
+        } finally {
+            try { videoExtractor.release() } catch (_: Throwable) {}
+            try { audioExtractor?.release() } catch (_: Throwable) {}
+            try { if (muxerStarted) muxer?.stop() } catch (_: Throwable) {}
+            try { muxer?.release() } catch (_: Throwable) {}
+        }
     }
 
     fun startHlsDownload(
@@ -1050,28 +1889,59 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                 if (segments.isEmpty()) throw Exception("No video segments found in stream")
 
+                val initMapMatch = Regex("""#EXT-X-MAP:[^\n]*URI="([^"]+)"""", RegexOption.IGNORE_CASE).find(mediaContent)
+                val initMapUrl = initMapMatch?.groupValues?.getOrNull(1)?.trim()?.let { rawInit ->
+                    val resolved = try {
+                        java.net.URI(mediaUrl).resolve(rawInit).toString()
+                    } catch (_: Exception) {
+                        if (rawInit.startsWith("http")) rawInit else mediaUrl.substringBeforeLast('/') + "/" + rawInit
+                    }
+                    val baseQuery = mediaUrl.substringAfter('?', "")
+                    if (baseQuery.isNotEmpty() && !rawInit.startsWith("http://") && !rawInit.startsWith("https://") && !resolved.contains("?")) {
+                        "$resolved?$baseQuery"
+                    } else {
+                        resolved
+                    }
+                }
+
                 val concurrency = maxConcurrentConnections.coerceIn(1, 32)
                 val totalSegments = segments.size
                 if (partFile.exists()) partFile.delete()
                 partFile.createNewFile()
 
+                var succeededSegments = 0
+                var failedSegments = 0
                 java.io.FileOutputStream(partFile, true).use { out ->
                     var downloadedBytes = 0L
+                    if (initMapUrl != null) {
+                        try {
+                            val initReq = okhttp3.Request.Builder().url(initMapUrl).headers(headers).build()
+                            client.newCall(initReq).execute().use { resp ->
+                                if (resp.isSuccessful) {
+                                    val initBytes = resp.body?.bytes()
+                                    if (initBytes != null && initBytes.isNotEmpty()) {
+                                        out.write(initBytes)
+                                        downloadedBytes += initBytes.size
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
                     for (chunk in segments.withIndex().chunked(concurrency)) {
-                        while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true) {
+                        while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
                             kotlinx.coroutines.delay(300)
                         }
-                        if (currentJob?.isActive != true) break
+                        if (currentJob?.isActive != true || isDownloadCancelled(downloadId)) break
 
                         val chunkResults = chunk.map { (index, segUrl) ->
                             async(Dispatchers.IO) {
-                                while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true) {
+                                while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
                                     kotlinx.coroutines.delay(250)
                                 }
                                 var segBytes: ByteArray? = null
                                 var attempts = 0
-                                while (attempts < 3 && segBytes == null && currentJob?.isActive == true) {
-                                    while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true) {
+                                while (attempts < 3 && segBytes == null && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
+                                    while (pausedInAppDownloads[downloadId] == true && currentJob?.isActive == true && !isDownloadCancelled(downloadId)) {
                                         kotlinx.coroutines.delay(250)
                                     }
                                     attempts++
@@ -1079,7 +1949,10 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                                         val segReq = okhttp3.Request.Builder().url(segUrl).headers(headers).build()
                                         client.newCall(segReq).execute().use { resp ->
                                             if (resp.isSuccessful) {
-                                                segBytes = resp.body?.bytes()
+                                                val bytes = resp.body?.bytes()
+                                                if (bytes != null && bytes.isNotEmpty()) {
+                                                    segBytes = bytes
+                                                }
                                             }
                                         }
                                     } catch (_: Exception) {
@@ -1094,6 +1967,9 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                             if (segBytes != null) {
                                 out.write(segBytes)
                                 downloadedBytes += segBytes.size
+                                succeededSegments++
+                            } else {
+                                failedSegments++
                             }
 
                             val progressPercent = (((index + 1) * 100) / totalSegments).coerceIn(0, 99)
@@ -1112,7 +1988,11 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
 
-                if (currentJob?.isActive == true && partFile.exists() && partFile.length() > 0) {
+                if (currentJob?.isActive == true && !isDownloadCancelled(downloadId) && partFile.exists()) {
+                    if (succeededSegments == 0 || (succeededSegments * 100 / totalSegments < 80) || partFile.length() < 64L * 1024L) {
+                        partFile.delete()
+                        throw Exception("HLS download incomplete ($succeededSegments/$totalSegments segments downloaded)")
+                    }
                     if (targetFile.exists()) targetFile.delete()
                     partFile.renameTo(targetFile)
                     withContext(Dispatchers.Main) {

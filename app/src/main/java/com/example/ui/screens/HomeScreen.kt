@@ -63,6 +63,9 @@ fun HomeScreen(viewModel: MovieViewModel) {
     val favorites by viewModel.favoritesList.collectAsState()
 
     var selectedCatalogSection by remember { mutableStateOf<CategorySection?>(null) }
+    var filterSheetConfig by remember { mutableStateOf<Triple<Int, String, String>?>(null) }
+    var selectedCollectionItem by remember { mutableStateOf<Pair<CategorySection, MovieSubject>?>(null) }
+    var selectedStaffItem by remember { mutableStateOf<MovieSubject?>(null) }
     var selectedOttPlatform by remember { mutableStateOf<OttPlatform?>(null) }
 
     val validSections = remember(categorySections) {
@@ -72,19 +75,13 @@ fun HomeScreen(viewModel: MovieViewModel) {
             !sec.title.contains("Banner", ignoreCase = true) &&
             !sec.type.contains("SPOTLIGHT", ignoreCase = true) &&
             !sec.title.contains("Spotlight", ignoreCase = true) &&
-            !sec.title.equals("Categories", ignoreCase = true) &&
-            !sec.title.contains("Star", ignoreCase = true) &&
-            !sec.title.contains("Actor", ignoreCase = true) &&
             !sec.title.contains("Short", ignoreCase = true) &&
             !sec.title.contains("Join Us", ignoreCase = true) &&
             !sec.title.contains("Watch on TV", ignoreCase = true) &&
             !sec.title.contains("Get Free Premium", ignoreCase = true) &&
             !sec.title.contains("Diwali", ignoreCase = true) &&
             !sec.title.contains("Offer", ignoreCase = true) &&
-            !sec.type.contains("SINGLE_IMAGE", ignoreCase = true) &&
-            !sec.type.contains("FILTER", ignoreCase = true) &&
-            !sec.type.contains("ACTOR", ignoreCase = true) &&
-            !sec.type.contains("STAR", ignoreCase = true)
+            !sec.type.contains("SINGLE_IMAGE", ignoreCase = true)
         }
     }
 
@@ -381,65 +378,73 @@ fun HomeScreen(viewModel: MovieViewModel) {
 
             // Category Content & Thematic Sections
             if (validSections.size > 1) {
-                // Multi-section feed (e.g. Home with Trending, Latest, Popular, etc.): horizontal shelves
                 validSections.forEachIndexed { index, section ->
                     item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = if (index == 0) 4.dp else 20.dp)
-                        ) {
-                            val showSectionTitle = index > 0 && section.title.isNotBlank()
-                            if (showSectionTitle) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = section.title,
-                                        fontSize = 17.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary
-                                    )
-                                    // "ALL" button shown on sections after the first section (index > 0)
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable { selectedCatalogSection = section }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "ALL",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextSecondary
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Icon(
-                                            imageVector = Icons.Filled.ChevronRight,
-                                            contentDescription = "All",
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                        MovieBoxSectionRow(
+                            section = section,
+                            index = index,
+                            onSeeAll = { selectedCatalogSection = section },
+                            onItemClick = { clicked ->
+                                val secShape = section.cardShape.uppercase()
+                                val iType = clicked.itemType.uppercase()
+                                val isMovieDetail = clicked.deepLink.contains("/movie/detail", ignoreCase = true)
+                                val isCategoryCollection = clicked.deepLink.contains("/home/category", ignoreCase = true) ||
+                                    clicked.deepLink.contains("categoryType=", ignoreCase = true)
+                                when {
+                                    secShape == "CHIP" || iType == "FILTER" -> {
+                                        val label = clicked.name.trim()
+                                        var chId = when (viewModel.selectedCategoryTab) {
+                                            8 -> 1006
+                                            2, 5 -> 2
+                                            else -> 1
+                                        }
+                                        val knownCountries = setOf("Japan", "United States", "United Kingdom", "France", "China", "Korea", "India")
+                                        var country = if (label in knownCountries) label else "All"
+                                        var genre = if (label != "All" && label !in knownCountries) label else "All"
+                                        when {
+                                            label.equals("All", ignoreCase = true) -> {
+                                                genre = "All"
+                                                country = "All"
+                                            }
+                                            label.equals("All Movies", ignoreCase = true) -> {
+                                                chId = 1
+                                                genre = "All"
+                                                country = "All"
+                                            }
+                                            label.equals("All Dramas", ignoreCase = true) || label.equals("All Series", ignoreCase = true) -> {
+                                                chId = 2
+                                                genre = "All"
+                                                country = "All"
+                                            }
+                                        }
+                                        val dl = clicked.deepLink
+                                        if (dl.contains("filterType=")) {
+                                            try {
+                                                val ftRaw = android.net.Uri.parse(dl).getQueryParameter("filterType")
+                                                if (!ftRaw.isNullOrBlank()) {
+                                                    val ftJson = org.json.JSONObject(ftRaw)
+                                                    val ftCountry = ftJson.optString("country", "")
+                                                    val ftGenre = ftJson.optString("genre", "")
+                                                    if (ftCountry.isNotBlank() && !ftCountry.equals("All", ignoreCase = true)) {
+                                                        country = ftCountry
+                                                    }
+                                                    if (ftGenre.isNotBlank() && !ftGenre.equals("All", ignoreCase = true) && chId != 1006) {
+                                                        genre = ftGenre
+                                                    }
+                                                }
+                                            } catch (_: Exception) {}
+                                        }
+                                        filterSheetConfig = Triple(chId, genre, country)
                                     }
+                                    secShape == "STAR" || iType == "STAFF" -> selectedStaffItem = clicked
+                                    isCategoryCollection || iType == "COLLECTION" ||
+                                        (!isMovieDetail && iType != "SUBJECT" && (secShape == "SQUARE" || secShape == "WIDE" || secShape == "TALL_CARD")) -> {
+                                        selectedCollectionItem = section to clicked
+                                    }
+                                    else -> viewModel.selectSubject(clicked)
                                 }
                             }
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                val uniqueSectionItems = section.items.distinctBy { it.id }
-                                items(uniqueSectionItems, key = { it.id }) { movie ->
-                                    MovieGridItem(movie) {
-                                        viewModel.selectSubject(movie)
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             } else {
@@ -531,6 +536,58 @@ fun HomeScreen(viewModel: MovieViewModel) {
                 Spacer(modifier = Modifier.height(80.dp))
             }
         }
+    }
+
+    filterSheetConfig?.let { (chId, genre, country) ->
+        MovieBoxFilterSheet(
+            initialChannelId = chId,
+            initialGenre = genre,
+            initialCountry = country,
+            viewModel = viewModel,
+            onSelectSubject = {
+                filterSheetConfig = null
+                viewModel.selectSubject(it)
+            },
+            onDismiss = { filterSheetConfig = null }
+        )
+    }
+
+    selectedCollectionItem?.let { (sec, item) ->
+        val rawId = Regex("""[?&](?:id|opId|playlistId|rankingListId|categoryType)=([^&]+)""")
+            .find(item.deepLink)?.groupValues?.getOrNull(1)
+            ?: item.id.ifBlank { sec.rankingListId }
+        val kind = when {
+            item.deepLink.contains("ranking", ignoreCase = true) || sec.cardShape == "RANKED" -> "RANKING"
+            item.deepLink.contains("playlist", ignoreCase = true) -> "PLAYLIST"
+            item.deepLink.contains("/home/category", ignoreCase = true) || item.deepLink.contains("categoryType=", ignoreCase = true) -> "CATEGORY"
+            else -> "COLLECTION"
+        }
+        MovieBoxCollectionSheet(
+            id = rawId,
+            kind = kind,
+            title = item.name.ifBlank { sec.title },
+            fallbackBanner = item.backdrop ?: item.poster,
+            viewModel = viewModel,
+            onSelectSubject = {
+                selectedCollectionItem = null
+                viewModel.selectSubject(it)
+            },
+            onDismiss = { selectedCollectionItem = null }
+        )
+    }
+
+    selectedStaffItem?.let { staff ->
+        MovieBoxStaffSheet(
+            staffId = staff.id,
+            fallbackName = staff.name,
+            fallbackAvatar = staff.poster,
+            viewModel = viewModel,
+            onSelectSubject = {
+                selectedStaffItem = null
+                viewModel.selectSubject(it)
+            },
+            onDismiss = { selectedStaffItem = null }
+        )
     }
 }
 

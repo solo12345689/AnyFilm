@@ -712,14 +712,14 @@ object CastleNetworkClient {
         val episodesArr = dataObj.optJSONArray("episodes")
         val seasonInfoList = mutableListOf<SeasonInfo>()
 
+        val currentEpList = mutableListOf<EpisodeInfo>()
         if (episodesArr != null && episodesArr.length() > 0) {
-            val epList = mutableListOf<EpisodeInfo>()
             for (i in 0 until episodesArr.length()) {
                 val epObj = episodesArr.optJSONObject(i) ?: continue
                 val epNum = epObj.optInt("number", i + 1)
                 val epTitle = epObj.optString("title", "Episode $epNum")
                 val epStill = epObj.optString("coverImage", coverH)
-                epList.add(
+                currentEpList.add(
                     EpisodeInfo(
                         episode = epNum,
                         title = epTitle,
@@ -728,20 +728,32 @@ object CastleNetworkClient {
                     )
                 )
             }
-            seasonInfoList.add(SeasonInfo(season = 1, episodeList = epList))
-        } else if (seasonsArr != null && seasonsArr.length() > 0) {
+        }
+
+        if (seasonsArr != null && seasonsArr.length() > 0) {
+            var matchedCurrentSeason = false
             for (i in 0 until seasonsArr.length()) {
                 val sObj = seasonsArr.optJSONObject(i) ?: continue
                 val sNum = sObj.optInt("number", i + 1)
                 val sMovieId = sObj.optString("movieId")
-                // Single placeholder episode per season until selected
-                seasonInfoList.add(
-                    SeasonInfo(
-                        season = sNum,
-                        episodeList = listOf(EpisodeInfo(episode = 1, title = "Episode 1", stillPath = coverH))
+                val isCurrentSeason = (!matchedCurrentSeason && sMovieId == cleanId) ||
+                    (!matchedCurrentSeason && i == 0 && currentEpList.isNotEmpty() &&
+                        (0 until seasonsArr.length()).none { idx -> seasonsArr.optJSONObject(idx)?.optString("movieId") == cleanId })
+                if (isCurrentSeason && currentEpList.isNotEmpty()) {
+                    matchedCurrentSeason = true
+                    seasonInfoList.add(SeasonInfo(season = sNum, episodeList = currentEpList))
+                } else {
+                    // Single placeholder episode per season until selected
+                    seasonInfoList.add(
+                        SeasonInfo(
+                            season = sNum,
+                            episodeList = listOf(EpisodeInfo(episode = 1, title = "Episode 1", stillPath = coverH))
+                        )
                     )
-                )
+                }
             }
+        } else if (currentEpList.isNotEmpty()) {
+            seasonInfoList.add(SeasonInfo(season = 1, episodeList = currentEpList))
         }
 
         // Available audio / language tracks & ResourceDetectors
@@ -844,7 +856,7 @@ object CastleNetworkClient {
         if (seasonsArr != null && seasonsArr.length() > 0) {
             for (i in 0 until seasonsArr.length()) {
                 val sObj = seasonsArr.optJSONObject(i) ?: continue
-                if (sObj.optInt("number") == season) {
+                if (sObj.optInt("number", i + 1) == season) {
                     targetMovieId = sObj.optString("movieId", cleanId)
                     break
                 }

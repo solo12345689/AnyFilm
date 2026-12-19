@@ -78,10 +78,20 @@ class MovieBoxTokenSigner(
             "https://api6sg.aoneroom.com",
             "https://api.inmoviebox.com"
         )
+        private val TV_HOST_POOL = listOf(
+            "https://tv.aoneroom.com",
+            "https://api6.aoneroom.com",
+            "https://api4sg.aoneroom.com",
+            "https://api.inmoviebox.com"
+        )
         private val RETRY_STATUS_CODES = setOf(403, 406, 407, 429, 500, 502, 503, 504)
+        private val TV_RETRY_STATUS_CODES = RETRY_STATUS_CODES + 404
 
         @Volatile
         private var activeHostIdx = 0
+
+        @Volatile
+        private var activeTvHostIdx = 0
     }
 
     private fun getOrCreateDeviceProfile(prefs: SharedPreferences): DeviceProfile {
@@ -246,7 +256,7 @@ class MovieBoxTokenSigner(
             "net" to "NETWORK_WIFI",
             "region" to region,
             "timezone" to timezone,
-            "sp_code" to spCode,
+            "sp_code" to if (endpoint.contains("/subject-api/resource-position")) "21403" else spCode,
             "X-Play-Mode" to "2",
             "X-Client-Build" to clientBuild
         )
@@ -275,30 +285,37 @@ class MovieBoxTokenSigner(
             else -> "en-US,en;q=0.9"
         }
 
+        val isTvBff = endpoint.startsWith("/wefeed-tv-bff/")
+        val tokenCacheKey = if (isTvBff) "tv_$region" else region
+        val tokenPrefKey = if (isTvBff) "tv_visitor_token_$region" else "visitor_token_$region"
+        val loginEndpoint = if (isTvBff) "/wefeed-tv-bff/user/visitor-login" else "/wefeed-mobile-bff/user-api/visitor-login"
+
         val userToken = prefs.getString("user_auth_token", null)
-        val isUserLoggedIn = !userToken.isNullOrEmpty() && !isTokenExpired(userToken)
-        var activeToken = if (isUserLoggedIn) userToken else (regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null))
+        val isUserLoggedIn = !isTvBff && !userToken.isNullOrEmpty() && !isTokenExpired(userToken)
+        var activeToken = if (isUserLoggedIn) userToken else (regionalGuestTokens[tokenCacheKey] ?: prefs.getString(tokenPrefKey, null))
 
         if (activeToken.isNullOrEmpty() || isTokenExpired(activeToken)) {
-            if (endpoint != "/wefeed-mobile-bff/user-api/visitor-login") {
-                regionalGuestTokens.remove(region)
-                prefs.edit().remove("visitor_token_$region").apply()
-                bootstrapGuestToken(region)
-                activeToken = regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null)
+            if (endpoint != loginEndpoint) {
+                regionalGuestTokens.remove(tokenCacheKey)
+                prefs.edit().remove(tokenPrefKey).apply()
+                bootstrapGuestToken(region, isTv = isTvBff)
+                activeToken = regionalGuestTokens[tokenCacheKey] ?: prefs.getString(tokenPrefKey, null)
             } else {
                 activeToken = null
             }
         }
 
         val regionalIp = getRegionalIp(region)
-        val startIdx = activeHostIdx
+        val pool = if (isTvBff) TV_HOST_POOL else HOST_POOL
+        val startIdx = if (isTvBff) activeTvHostIdx else activeHostIdx
+        val retryCodes = if (isTvBff) TV_RETRY_STATUS_CODES else RETRY_STATUS_CODES
         var finalResBody = ""
         var lastBuiltRequest: Request? = null
         var lastResponseCode = 0
 
-        for (offset in HOST_POOL.indices) {
-            val hostIdx = (startIdx + offset) % HOST_POOL.size
-            val baseUrl = HOST_POOL[hostIdx]
+        for (offset in pool.indices) {
+            val hostIdx = (startIdx + offset) % pool.size
+            val baseUrl = pool[hostIdx]
             val fullUrlWithoutQuery = "$baseUrl$endpoint"
             val urlBuilder = fullUrlWithoutQuery.toHttpUrl().newBuilder()
             val hostNetloc = baseUrl.removePrefix("https://").removePrefix("http://")
@@ -397,8 +414,8 @@ class MovieBoxTokenSigner(
                 response.close()
                 finalResBody = resBody
 
-                if (lastResponseCode !in RETRY_STATUS_CODES) {
-                    activeHostIdx = hostIdx
+                if (lastResponseCode !in retryCodes) {
+                    if (isTvBff) activeTvHostIdx = hostIdx else activeHostIdx = hostIdx
                     break
                 }
                 Log.w("MovieBoxTokenSigner", "Host $baseUrl returned HTTP $lastResponseCode, failing over...")
@@ -415,10 +432,12 @@ class MovieBoxTokenSigner(
             if (isUserLoggedIn) {
                 prefs.edit().remove("user_auth_token").remove("user_info_json").apply()
             }
-            regionalGuestTokens.remove(region)
-            prefs.edit().remove("visitor_token_$region").remove("visitor_token").remove("auth_token").apply()
-            bootstrapGuestToken(region)
-            val freshToken = regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null)
+            regionalGuestTokens.remove(tokenCacheKey)
+            val rmEditor = prefs.edit().remove(tokenPrefKey)
+            if (!isTvBff) rmEditor.remove("visitor_token").remove("auth_token")
+            rmEditor.apply()
+            bootstrapGuestToken(region, isTv = isTvBff)
+            val freshToken = regionalGuestTokens[tokenCacheKey] ?: prefs.getString(tokenPrefKey, null)
             if (!freshToken.isNullOrEmpty()) {
                 val retryReq = lastBuiltRequest.newBuilder()
                     .header("Authorization", "Bearer $freshToken")
@@ -491,26 +510,29 @@ class MovieBoxTokenSigner(
         }
     }
 
-    fun bootstrapGuestToken(targetRegion: String = "") {
+    fun bootstrapGuestToken(targetRegion: String = "", isTv: Boolean = false) {
         val prefs = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
         val region = if (targetRegion.isNotEmpty()) targetRegion.uppercase() else (prefs.getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN")
-        val lock = tokenLocks.computeIfAbsent(region) { Any() }
+        val lockKey = if (isTv) "tv_$region" else region
+        val prefKey = if (isTv) "tv_visitor_token_$region" else "visitor_token_$region"
+        val loginEp = if (isTv) "/wefeed-tv-bff/user/visitor-login" else "/wefeed-mobile-bff/user-api/visitor-login"
+        val lock = tokenLocks.computeIfAbsent(lockKey) { Any() }
 
         synchronized(lock) {
-            val existing = regionalGuestTokens[region] ?: prefs.getString("visitor_token_$region", null)
+            val existing = regionalGuestTokens[lockKey] ?: prefs.getString(prefKey, null)
             if (!existing.isNullOrEmpty() && !isTokenExpired(existing)) {
-                regionalGuestTokens[region] = existing
+                regionalGuestTokens[lockKey] = existing
                 return
             }
 
             try {
-                Log.i("MovieBoxTokenSigner", "Bootstrapping dynamic guest token via visitor-login for region $region...")
+                Log.i("MovieBoxTokenSigner", "Bootstrapping dynamic guest token via $loginEp for region $region...")
                 val devId = getDeviceId(region)
                 val visitorPayload = LocalServerJsonUtils.toJsonString(mapOf("device_id" to devId, "deviceId" to devId))
 
                 val rawResponse = makeOfficialRequest(
                     method = "POST",
-                    endpoint = "/wefeed-mobile-bff/user-api/visitor-login",
+                    endpoint = loginEp,
                     queryParams = emptyMap(),
                     bodyString = visitorPayload,
                     targetRegion = region
@@ -521,21 +543,21 @@ class MovieBoxTokenSigner(
                 val token = data?.get("token")?.toString()
 
                 if (!token.isNullOrEmpty()) {
-                    regionalGuestTokens[region] = token
-                    prefs.edit()
-                        .putString("visitor_token_$region", token)
-                        .putString("visitor_token", token)
-                        .apply()
-
-                    if (prefs.getString("user_auth_token", null).isNullOrEmpty()) {
-                        prefs.edit().putString("auth_token", token).apply()
+                    regionalGuestTokens[lockKey] = token
+                    val editor = prefs.edit().putString(prefKey, token)
+                    if (!isTv) {
+                        editor.putString("visitor_token", token)
+                        if (prefs.getString("user_auth_token", null).isNullOrEmpty()) {
+                            editor.putString("auth_token", token)
+                        }
                     }
-                    Log.i("MovieBoxTokenSigner", "Successfully bootstrapped dynamic visitor token for $region: $token")
+                    editor.apply()
+                    Log.i("MovieBoxTokenSigner", "Successfully bootstrapped dynamic visitor token for $lockKey: $token")
                 } else {
-                    Log.e("MovieBoxTokenSigner", "visitor-login did not return a token: $rawResponse")
+                    Log.e("MovieBoxTokenSigner", "$loginEp did not return a token: $rawResponse")
                 }
             } catch (e: Exception) {
-                Log.e("MovieBoxTokenSigner", "Error bootstrapping visitor token", e)
+                Log.e("MovieBoxTokenSigner", "Error bootstrapping visitor token ($loginEp)", e)
             }
         }
     }

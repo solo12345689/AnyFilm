@@ -892,7 +892,12 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                             }
                                         }
                                         android.app.DownloadManager.STATUS_PENDING -> "Pending..."
-                                        else -> "Downloading..."
+                                        else -> ""
+                                    }
+                                    val sizeLabel = if (active.totalBytes > 0) {
+                                        "${active.progress}% (${formatDownloadSize(active.downloadedBytes)} / ${formatDownloadSize(active.totalBytes)})"
+                                    } else {
+                                        "${active.progress}% (${formatDownloadSize(active.downloadedBytes)})"
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -900,10 +905,23 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "${active.progress}% (${(active.downloadedBytes / (1024 * 1024))}MB / ${if (active.totalBytes > 0) (active.totalBytes / (1024 * 1024)).toString() + "MB" else "Unknown"}) • $statusText",
+                                            text = sizeLabel,
                                             color = if (active.status == android.app.DownloadManager.STATUS_PAUSED) Color(0xFFFBBF24) else TextSecondary,
-                                            fontSize = 11.sp
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        if (statusText.isNotEmpty()) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = statusText,
+                                                color = if (active.status == android.app.DownloadManager.STATUS_PAUSED) Color(0xFFFBBF24) else TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1158,7 +1176,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = if (filesForShow.size > 1) "${filesForShow.size} Episodes" else "${(filesForShow.first().length() / (1024 * 1024))} MB",
+                                            text = if (filesForShow.size > 1) "${filesForShow.size} Episodes" else formatDownloadSize(filesForShow.first().length()),
                                             color = TextSecondary,
                                             fontSize = 13.sp
                                         )
@@ -1272,7 +1290,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                                     val epMatch = Regex("_S(\\d+)E(\\d+)").find(file.nameWithoutExtension)
                                                     val epName = if (epMatch != null) "Season ${epMatch.groupValues[1]} Episode ${epMatch.groupValues[2]}" else file.nameWithoutExtension
                                                     Text(text = epName, color = TextPrimary, fontSize = 13.sp)
-                                                    Text(text = "${(file.length() / (1024 * 1024))} MB", color = TextSecondary, fontSize = 11.sp)
+                                                    Text(text = formatDownloadSize(file.length()), color = TextSecondary, fontSize = 11.sp)
                                                 }
                                                 DownloadItemOptionsMenu(
                                                     file = file,
@@ -1521,4 +1539,14 @@ fun DownloadScreen(viewModel: MovieViewModel) {
         }
         
     }
+}
+
+private fun formatDownloadSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(java.util.Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
+    val gb = mb / 1024.0
+    return String.format(java.util.Locale.US, "%.2f GB", gb)
 }

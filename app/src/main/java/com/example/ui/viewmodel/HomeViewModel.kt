@@ -323,6 +323,23 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         try {
                             val catData = repository.getCategoryList(cat.first, 1, 30)
                             categoryCache["${currentProviderKey}_${cat.first}"] = catData
+                            val secData = repository.getCategorySections(cat.first, 1, 50)
+                            if (secData.isNotEmpty()) {
+                                categorySectionsCache["${currentProviderKey}_${cat.first}"] = secData
+                                secData.take(5).flatMap { it.items.take(4) }.forEach { item ->
+                                    if (item.poster.isNotBlank()) {
+                                        val optimalUrl = com.example.util.ImageOptimizer.getOptimalUrl(item.poster, 360)
+                                        val req = coil.request.ImageRequest.Builder(app)
+                                            .data(optimalUrl)
+                                            .memoryCacheKey(optimalUrl)
+                                            .diskCacheKey(optimalUrl)
+                                            .size(width = 330, height = 480)
+                                            .precision(coil.size.Precision.INEXACT)
+                                            .build()
+                                        imgLoader.enqueue(req)
+                                    }
+                                }
+                            }
                         } catch (_: Exception) {}
                     }
                 }
@@ -443,8 +460,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         val rankingId = if (section.deepLink.contains("rankingListId=")) {
             section.deepLink.substringAfter("rankingListId=").substringBefore("&").ifEmpty { null }
-        } else if (section.rankingListId.isNotBlank() && section.rankingListId != "0") {
-            section.rankingListId
         } else {
             null
         }

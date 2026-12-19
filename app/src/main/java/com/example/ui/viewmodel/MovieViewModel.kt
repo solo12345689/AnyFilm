@@ -1415,6 +1415,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     private fun setupSubjectWithDetail(detail: MovieSubject) {
         selectedSubject = detail
         originalSubjectDetail = detail
+        val activeEpSeason = currentEpisode?.seasonNumber?.takeIf { it > 0 }
+        if (activeEpSeason != null && selectedSeason != activeEpSeason) {
+            selectedSeason = activeEpSeason
+        }
         
         val autoMatch = detail.resourceDetectors.find { detector ->
             val titleMatch = Regex("\\[(.*?)\\]|\\((.*?)\\)").find(detail.name)
@@ -1607,7 +1611,32 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         playbackProgressMs = 0L
         mediaDurationMs = 0L
 
+        val activeSubjectId = if (!isAniFam && selectedResource?.resourceId?.startsWith("dub_") == true) {
+            selectedResource!!.resourceId.substringAfter("dub_")
+        } else {
+            originalSubjectDetail?.id ?: subject.id
+        }
+        val needsSeasonSync = episode.seasonNumber > 0 &&
+            (selectedSeason != episode.seasonNumber || episodesList.none { it.seasonNumber == episode.seasonNumber })
+        if (episode.seasonNumber > 0 && selectedSeason != episode.seasonNumber) {
+            selectedSeason = episode.seasonNumber
+        }
+        if (needsSeasonSync) {
+            val cachedEps = repository.getCachedEpisodes(activeSubjectId, episode.seasonNumber)
+            if (cachedEps.isNotEmpty()) {
+                episodesList = cachedEps
+            }
+        }
+
         viewModelScope.launch {
+            if (needsSeasonSync && episodesList.none { it.seasonNumber == episode.seasonNumber }) {
+                try {
+                    val fetchedEps = repository.getEpisodes(activeSubjectId, episode.seasonNumber)
+                    if (fetchedEps.isNotEmpty() && currentEpisode?.seasonNumber == episode.seasonNumber && selectedSeason == episode.seasonNumber) {
+                        episodesList = fetchedEps
+                    }
+                } catch (_: Exception) {}
+            }
             try {
                 // Fetch saved watch history for THIS specific episode BEFORE setting currentEpisode
                 val cleanSubjectId = subject.id.removePrefix("anifam_").removePrefix("moviebox_").removePrefix("castle_").removePrefix("mxplayer_")
@@ -2434,6 +2463,32 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     fun playNextEpisode() = playerViewModel.playNextEpisode(episodesList) { selectEpisode(it) }
 
     fun playPreviousEpisode() = playerViewModel.playPreviousEpisode(episodesList) { selectEpisode(it) }
+
+    suspend fun resolveNextEpisodePreload(): Pair<String, String>? {
+        val subject = selectedSubject ?: return null
+        if (!subject.isTvShow) return null
+        val cur = currentEpisode ?: return null
+        val idx = episodesList.indexOfFirst {
+            it.episodeNumber == cur.episodeNumber &&
+                (it.seasonNumber <= 0 || cur.seasonNumber <= 0 || it.seasonNumber == cur.seasonNumber)
+        }
+        if (idx == -1 || idx >= episodesList.size - 1) return null
+        val nextEp = episodesList[idx + 1]
+        return try {
+            val info = repository.getPlayInfo(
+                subject.id,
+                nextEp.seasonNumber,
+                nextEp.episodeNumber,
+                resourceId = selectedResource?.resourceId
+            )
+            val stream = selectStreamByPreference(info.streamList, defaultStreamQuality)
+                ?: info.streamList.firstOrNull()
+            val url = stream?.url?.takeIf { it.isNotBlank() && !it.contains("macdn.aoneroom.com") } ?: return null
+            Pair(url, stream.cookie)
+        } catch (_: Exception) {
+            null
+        }
+    }
     private fun parseMaxSeasonFromName(name: String): Int? {
         val rangeRegex = Regex("""S(\d+)-S?(\d+)""", RegexOption.IGNORE_CASE)
         val rangeMatch = rangeRegex.find(name)
@@ -2446,5 +2501,116 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             return singleMatches.maxOrNull()
         }
         return null
+    }
+
+    suspend fun loadFilterItems(
+        channelId: Int,
+        genre: String,
+        country: String,
+        year: String,
+        page: Int = 1
+    ): List<MovieSubject> = withContext(Dispatchers.IO) {
+        try {
+            val qp = buildString {
+                append("channelId=$channelId&page=$page")
+                if (genre.isNotBlank() && !genre.equals("All", ignoreCase = true)) {
+                    append("&genre=${java.net.URLEncoder.encode(genre, "UTF-8")}")
+                }
+                if (country.isNotBlank() && !country.equals("All", ignoreCase = true)) {
+                    append("&country=${java.net.URLEncoder.encode(country, "UTF-8")}")
+                }
+                if (year.isNotBlank() && !year.equals("All", ignoreCase = true)) {
+                    append("&year=${java.net.URLEncoder.encode(year, "UTF-8")}")
+                }
+            }
+            val (code, json) = com.example.data.network.MovieBoxLocalRouter
+                .getInstance(getApplication())
+                .routeRequest("GET", "/filter", qp, "")
+            if (code !in 200..299) return@withContext emptyList()
+            val map = com.example.data.network.LocalServerJsonUtils.parseJsonToMap(json)
+            val items = map["items"] as? List<Map<String, Any?>> ?: emptyList()
+            parseSubjectsFromMaps(items)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun loadStaffProfile(
+        staffId: String,
+        fallbackName: String,
+        fallbackAvatar: String
+    ): com.example.data.model.StaffProfile = withContext(Dispatchers.IO) {
+        try {
+            val qp = "staffId=${java.net.URLEncoder.encode(staffId, "UTF-8")}"
+            val (code, json) = com.example.data.network.MovieBoxLocalRouter
+                .getInstance(getApplication())
+                .routeRequest("GET", "/staff", qp, "")
+            if (code !in 200..299) {
+                return@withContext com.example.data.model.StaffProfile(staffId, fallbackName, "Actor", fallbackAvatar)
+            }
+            val map = com.example.data.network.LocalServerJsonUtils.parseJsonToMap(json)
+            val filmography = parseSubjectsFromMaps(map["filmography"] as? List<Map<String, Any?>> ?: emptyList())
+            com.example.data.model.StaffProfile(
+                staffId = staffId,
+                name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: fallbackName,
+                role = map["role"]?.toString()?.takeIf { it.isNotBlank() } ?: "Actor",
+                avatar = map["avatar"]?.toString()?.takeIf { it.isNotBlank() } ?: fallbackAvatar,
+                bio = map["bio"]?.toString() ?: "",
+                filmography = filmography
+            )
+        } catch (_: Exception) {
+            com.example.data.model.StaffProfile(staffId, fallbackName, "Actor", fallbackAvatar)
+        }
+    }
+
+    suspend fun loadCollectionDetail(
+        id: String,
+        kind: String,
+        title: String,
+        fallbackBanner: String
+    ): com.example.data.model.CollectionDetail = withContext(Dispatchers.IO) {
+        try {
+            val qp = "id=${java.net.URLEncoder.encode(id, "UTF-8")}&kind=${java.net.URLEncoder.encode(kind, "UTF-8")}&title=${java.net.URLEncoder.encode(title, "UTF-8")}"
+            val (code, json) = com.example.data.network.MovieBoxLocalRouter
+                .getInstance(getApplication())
+                .routeRequest("GET", "/collection", qp, "")
+            if (code !in 200..299) {
+                return@withContext com.example.data.model.CollectionDetail(title, fallbackBanner, emptyList())
+            }
+            val map = com.example.data.network.LocalServerJsonUtils.parseJsonToMap(json)
+            val items = parseSubjectsFromMaps(map["items"] as? List<Map<String, Any?>> ?: emptyList())
+            com.example.data.model.CollectionDetail(
+                title = map["title"]?.toString()?.takeIf { it.isNotBlank() } ?: title,
+                bannerUrl = map["bannerUrl"]?.toString()?.takeIf { it.isNotBlank() } ?: fallbackBanner,
+                items = items
+            )
+        } catch (_: Exception) {
+            com.example.data.model.CollectionDetail(title, fallbackBanner, emptyList())
+        }
+    }
+
+    private fun parseSubjectsFromMaps(rawList: List<Map<String, Any?>>): List<MovieSubject> {
+        return rawList.mapNotNull { m ->
+            val id = m["id"]?.toString() ?: return@mapNotNull null
+            val name = m["name"]?.toString() ?: return@mapNotNull null
+            val genresRaw = (m["genres"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            val dubsRaw = (m["dubs"] as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+            MovieSubject(
+                id = id,
+                name = name,
+                poster = m["poster"]?.toString() ?: "",
+                description = m["description"]?.toString() ?: "",
+                rating = m["rating"]?.toString(),
+                year = m["year"]?.toString(),
+                genres = genresRaw,
+                isTvShow = m["isTvShow"] as? Boolean ?: false,
+                totalSeasons = (m["totalSeasons"] as? Number)?.toInt() ?: 1,
+                duration = m["duration"]?.toString(),
+                dubs = dubsRaw,
+                backdrop = m["backdrop"]?.toString(),
+                deepLink = m["deepLink"]?.toString() ?: "",
+                itemType = m["itemType"]?.toString() ?: "SUBJECT"
+            )
+        }
     }
 }

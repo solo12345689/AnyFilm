@@ -23,8 +23,17 @@ import javax.crypto.spec.SecretKeySpec
  */
 object MovieBoxDirectSearchClient {
 
+    data class MovieBoxPushItem(
+        val messageId: String,
+        val subjectId: String,
+        val title: String,
+        val desc: String,
+        val posterUrl: String
+    )
+
     private const val TAG = "MovieBoxDirectSearch"
-    private const val BASE_URL = "https://api.inmoviebox.com"
+    private const val BASE_URL = "https://apig.inmoviebox.com"
+    private const val HOST_HEADER = "apig.inmoviebox.com"
     private const val SIGN_KEY = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O"
 
     private val client = OkHttpClient.Builder()
@@ -105,6 +114,83 @@ object MovieBoxDirectSearchClient {
         }
     }
 
+    fun fetchPushNotifications(context: Context): List<MovieBoxPushItem> {
+        val results = mutableListOf<MovieBoxPushItem>()
+        val seenSubjects = mutableSetOf<String>()
+        val prefs = context.getSharedPreferences("moviebox_prefs", Context.MODE_PRIVATE)
+        val region = prefs.getString("custom_local_iso", "")?.takeIf { it.isNotEmpty() }?.uppercase() ?: "IN"
+
+        fun extractSubjectId(item: JSONObject): String {
+            val direct = item.optString("subjectId", "").trim()
+            if (direct.isNotEmpty()) return direct
+            val deeplink = item.optString("deeplink", "")
+            val idMatch = Regex("""[?&]id=(\d+)""").find(deeplink)
+            return idMatch?.groupValues?.getOrNull(1)?.trim() ?: ""
+        }
+
+        // 1. Primary: /wefeed-mobile-bff/message/push/local/list
+        try {
+            val raw = executeSignedRequest(
+                context = context,
+                method = "GET",
+                endpoint = "/wefeed-mobile-bff/message/push/local/list",
+                bodyString = "",
+                region = region
+            )
+            if (!raw.isNullOrBlank()) {
+                val items = JSONObject(raw).optJSONObject("data")?.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val subjectId = extractSubjectId(obj)
+                        val title = obj.optString("title", "").trim()
+                        if (subjectId.isEmpty() || title.isEmpty() || !seenSubjects.add(subjectId)) continue
+                        val msgId = obj.optString("messageId", "").ifBlank { subjectId }
+                        val desc = obj.optString("desc", "").trim()
+                        val poster = obj.optString("imageList", "")
+                            .ifBlank { obj.optString("image", "") }
+                            .trim()
+                        results.add(MovieBoxPushItem(msgId, subjectId, title, desc, poster))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchPushNotifications local/list failed: ${e.message}")
+        }
+
+        // 2. Secondary: /wefeed-mobile-bff/message/notify-bar/v2
+        try {
+            val raw = executeSignedRequest(
+                context = context,
+                method = "GET",
+                endpoint = "/wefeed-mobile-bff/message/notify-bar/v2?page=1&perPage=30",
+                bodyString = "",
+                region = region
+            )
+            if (!raw.isNullOrBlank()) {
+                val items = JSONObject(raw).optJSONObject("data")?.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val subjectId = extractSubjectId(obj)
+                        val title = obj.optString("title", "").trim()
+                        if (subjectId.isEmpty() || title.isEmpty() || !seenSubjects.add(subjectId)) continue
+                        val msgId = obj.optString("messageId", "").ifBlank { subjectId }
+                        val desc = obj.optString("desc", "").trim()
+                        val poster = obj.optString("image", "")
+                            .ifBlank { obj.optString("imageList", "") }
+                            .trim()
+                        results.add(MovieBoxPushItem(msgId, subjectId, title, desc, poster))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchPushNotifications notify-bar/v2 failed: ${e.message}")
+        }
+
+        return results
+    }
+
     private fun executeSignedRequest(
         context: Context,
         method: String,
@@ -124,7 +210,7 @@ object MovieBoxDirectSearchClient {
         val timestamp = System.currentTimeMillis().toString()
         val clientToken = "$timestamp,${md5(timestamp.reversed())}"
         val httpUrl = "$BASE_URL$endpoint".toHttpUrl().newBuilder()
-            .addQueryParameter("host", "api.inmoviebox.com")
+            .addQueryParameter("host", HOST_HEADER)
             .build()
 
         val sortedQuery = httpUrl.queryParameterNames.sorted().joinToString("&") { name ->
@@ -149,16 +235,21 @@ object MovieBoxDirectSearchClient {
         val signatureHeader = "$timestamp|2|${Base64.encodeToString(hmacMd5(keyBytes, canonicalString.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)}"
 
         val deviceId = getOrCreateDeviceId(context, region)
+        var gaid = prefs.getString("mb_profile_gaid", null)
+        if (gaid.isNullOrBlank()) {
+            gaid = UUID.randomUUID().toString()
+            prefs.edit().putString("mb_profile_gaid", gaid).apply()
+        }
         val clientInfoJson = JSONObject().apply {
             put("package_name", "com.community.oneroom")
-            put("version_name", "4.0.02")
-            put("version_code", 50020126)
+            put("version_name", "4.0.03.0930.03")
+            put("version_code", 50020132)
             put("os", "android")
             put("os_version", "14")
             put("install_ch", "ps")
             put("device_id", deviceId)
             put("install_store", "ps")
-            put("gaid", "")
+            put("gaid", gaid)
             put("brand", "Google")
             put("model", "Pixel 6")
             put("system_language", "en")
@@ -174,7 +265,7 @@ object MovieBoxDirectSearchClient {
 
         val reqBuilder = Request.Builder()
             .url(httpUrl)
-            .header("User-Agent", "MovieBox/4.0.02 (Android 14; Pixel 6)")
+            .header("User-Agent", "MovieBox/4.0.03.0930.03 (Android 14; Pixel 6)")
             .header("Accept", accept)
             .header("Content-Type", contentType)
             .header("X-Sign-Version", "2.0")
@@ -183,7 +274,7 @@ object MovieBoxDirectSearchClient {
             .header("lang", "en")
             .header("os", "android")
             .header("X-Timestamp", timestamp)
-            .header("Referer", "https://api.inmoviebox.com/")
+            .header("Referer", "https://$HOST_HEADER/")
             .header("X-Client-Token", clientToken)
             .header("x-tr-signature", signatureHeader)
             .header("X-Play-Mode", "2")
