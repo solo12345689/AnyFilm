@@ -1013,9 +1013,13 @@ object CastleNetworkClient {
         val streams = mutableListOf<StreamItem>()
         val subtitles = mutableListOf<SubtitleItem>()
 
-        // Try 1080p CDN upgrade (replace /720/ with /1080/)
+        val isSignedUrl = baseVideoUrl.contains("Signature=", ignoreCase = true) ||
+            baseVideoUrl.contains("KeyName=", ignoreCase = true) ||
+            baseVideoUrl.contains("Expires=", ignoreCase = true)
+
+        // Try 1080p CDN upgrade (replace /720/ with /1080/) only for unsigned URLs
         var fhd1080Url: String? = null
-        if (baseVideoUrl.contains("/720/")) {
+        if (!isSignedUrl && baseVideoUrl.contains("/720/")) {
             val candidate1080 = baseVideoUrl.replace("/720/", "/1080/")
             try {
                 val probeReq = Request.Builder().url(candidate1080).head().header("User-Agent", "okhttp/4.9.0").build()
@@ -1033,7 +1037,8 @@ object CastleNetworkClient {
             streams.add(StreamItem(quality = "1080p", url = fhd1080Url))
         }
         streams.add(StreamItem(quality = "720p", url = baseVideoUrl))
-        if (baseVideoUrl.contains("/720/")) {
+        // Do NOT rewrite path segments on signed CDN URLs (breaks Google-Edge-Cache Signature -> 403 Error 98)
+        if (!isSignedUrl && baseVideoUrl.contains("/720/")) {
             val p480 = baseVideoUrl.replace("/720/", "/480/")
             if (isPreview) {
                 expandPreviewPlaylistInMemory(p480)

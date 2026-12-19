@@ -91,7 +91,9 @@ sealed class DirectResult {
  */
 class DirectDownloadEngine(
     private val fetcher: HttpFetcher,
-    private val sleeper: (Long) -> Unit = { Thread.sleep(it) }
+    private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
+    private val maxRetries: Int = 0,
+    private val retryBackoffMs: Long = 1_000L
 ) {
 
     data class Progress(val downloadedBytes: Long, val totalBytes: Long, val progressPercent: Int)
@@ -132,16 +134,20 @@ class DirectDownloadEngine(
             partFile.createNewFile()
         }
 
+        var consecutiveFailures = 0
+
         while (true) {
             if (isCancelled()) return DirectResult.Cancelled
             waitWhilePaused(isCancelled, isPaused)
             // Cancelling while parked exits the park loop; stop before any fetch.
             if (isCancelled()) return DirectResult.Cancelled
 
+            val attemptStartOffset = resumeOffset
             val reqHeaders = headers.toMutableMap()
             if (resumeOffset > 0L) reqHeaders["Range"] = "bytes=$resumeOffset-"
 
             var restart = false
+            var retryableFailure = false
 
             // Stream the response body straight to disk in chunks (never readBytes/into RAM).
             // `null` means "restart from zero": the response was closed without being written.
@@ -186,7 +192,9 @@ class DirectDownloadEngine(
                                         isCancelled = isCancelled,
                                         isPaused = isPaused,
                                         onProgress = onProgress
-                                    )
+                                    ).also {
+                                        if (it is DirectResult.Failed) retryableFailure = true
+                                    }
                                 }
                             }
                         }
@@ -207,18 +215,22 @@ class DirectDownloadEngine(
                                     isCancelled = isCancelled,
                                     isPaused = isPaused,
                                     onProgress = onProgress
-                                )
+                                ).also {
+                                    if (it is DirectResult.Failed) retryableFailure = true
+                                }
                             }
                         }
 
                         else -> {
+                            retryableFailure = isRetryableHttpStatus(resp.code)
                             persistCheckpoint(partFile, storedValidator, resumeOffset, url)
                             DirectResult.Failed("HTTP ${resp.code} downloading video", resumeOffset)
                         }
                     }
                 }
             } catch (e: Exception) {
-                // Transient network failure: KEEP part + checkpoint, report failure.
+                // Transient network failure: KEEP part + checkpoint, retry if allowed.
+                retryableFailure = true
                 persistCheckpoint(partFile, storedValidator, resumeOffset, url)
                 DirectResult.Failed(
                     "Network error: ${e.message ?: e.javaClass.simpleName}",
@@ -226,7 +238,25 @@ class DirectDownloadEngine(
                 )
             }
 
-            if (outcome != null) return outcome
+            if (outcome != null) {
+                if (outcome is DirectResult.Failed && retryableFailure && maxRetries > 0) {
+                    val currentLen = if (partFile.exists()) partFile.length() else 0L
+                    if (currentLen > attemptStartOffset) {
+                        // Made forward progress before dropping — reset retry budget.
+                        consecutiveFailures = 0
+                    }
+                    if (consecutiveFailures < maxRetries && !isCancelled()) {
+                        consecutiveFailures++
+                        resumeOffset = currentLen
+                        val delayMs = retryBackoffMs * consecutiveFailures
+                        if (delayMs > 0L) {
+                            sleeper(delayMs)
+                        }
+                        continue
+                    }
+                }
+                return outcome
+            }
 
             if (restart) {
                 // Server can't resume safely: delete part + checkpoint, restart from zero.
@@ -241,6 +271,9 @@ class DirectDownloadEngine(
             }
         }
     }
+
+    private fun isRetryableHttpStatus(code: Int): Boolean =
+        code == 408 || code == 429 || code in 500..599
 
     /**
      * Streams the live response body into [partFile] with a bounded 64 KiB buffer.

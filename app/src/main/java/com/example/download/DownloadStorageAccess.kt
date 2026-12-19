@@ -65,50 +65,27 @@ object DownloadStorageAccess {
     fun hasPublicStorageAccess(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
-    /** True while the shared public folder cannot be written because a permission is missing. */
+    /** Returns the native runtime permission that displays Android's standard Allow / Don't allow popup. */
+    private fun runtimeMediaPermission(): String = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> Manifest.permission.READ_MEDIA_VIDEO
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> Manifest.permission.READ_EXTERNAL_STORAGE
+        else -> Manifest.permission.WRITE_EXTERNAL_STORAGE
+    }
+
+    /** True while the runtime storage/media permission popup has not been granted yet. */
     fun needsPublicStorageAccess(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return !Environment.isExternalStorageManager()
-        }
-        return context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+        return context.checkSelfPermission(runtimeMediaPermission()) !=
             PackageManager.PERMISSION_GRANTED
     }
 
+    /** Shows Android's native runtime permission popup instead of opening system Settings. */
     fun requestPublicStorageAccess(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appIntent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                context.startActivity(appIntent)
-            } catch (_: Throwable) {
-                try {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Throwable) {}
-            }
-        } else {
-            val activity = findActivity(context)
-            if (activity != null) {
-                ActivityCompat.requestPermissions(
-                    activity,
-                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                    REQUEST_WRITE_STORAGE
-                )
-            } else {
-                try {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:${context.packageName}")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Throwable) {}
-            }
-        }
+        val activity = findActivity(context) ?: return
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(runtimeMediaPermission()),
+            REQUEST_WRITE_STORAGE
+        )
     }
 
     private fun findActivity(context: Context?): Activity? {

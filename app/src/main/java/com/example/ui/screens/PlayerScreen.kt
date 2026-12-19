@@ -473,23 +473,23 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         val heapLimitBytes = activityManager.memoryClass * 1024L * 1024L
         
         val safeBufferBytes = minOf(
-            (heapLimitBytes * 0.35).toLong(),
-            (totalRamBytes / 32)
+            (heapLimitBytes * 0.18).toLong(),
+            (totalRamBytes / 64)
         ).toInt()
-        val targetBufferBytes = safeBufferBytes.coerceAtLeast(32 * 1024 * 1024) // Fallback to 32MB min
+        val targetBufferBytes = safeBufferBytes.coerceIn(12 * 1024 * 1024, 32 * 1024 * 1024)
         
         val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(true, androidx.media3.common.C.DEFAULT_BUFFER_SEGMENT_SIZE)
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
-                15000,   // minBufferMs (15 seconds minimum buffer)
-                50000,   // maxBufferMs (50 seconds max buffer, matching MovieBox)
-                500,     // bufferForPlaybackMs (fast 0.5s start, matching MovieBox)
+                10000,   // minBufferMs (10s minimum buffer)
+                30000,   // maxBufferMs (30s max buffer)
+                500,     // bufferForPlaybackMs (fast 0.5s start)
                 2500     // bufferForPlaybackAfterRebufferMs (2.5s smooth recovery)
             )
-            .setTargetBufferBytes(targetBufferBytes) // Dynamically calculated safe limit
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(30000, true) // Keep 30 seconds of previous video in RAM
+            .setTargetBufferBytes(targetBufferBytes) // Hard cap so 1080p streams never OOM
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(10000, false) // Keep 10s of video only (no retained keyframes)
             .build()
 
         ExoPlayer.Builder(context)
@@ -520,11 +520,25 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
     // Dedicated lightweight preview player for live scrubbing thumbnail frames
     val previewPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            playWhenReady = false
-            setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
-        }
+        val previewLoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1500, 3000, 250, 500)
+            .setTargetBufferBytes(4 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
+            .build()
+        ExoPlayer.Builder(context)
+            .setLoadControl(previewLoadControl)
+            .build().apply {
+                volume = 0f
+                playWhenReady = false
+                setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+                trackSelectionParameters = trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, true)
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+                    .setMaxVideoSize(320, 180)
+                    .build()
+            }
     }
     DisposableEffect(previewPlayer) {
         onDispose {

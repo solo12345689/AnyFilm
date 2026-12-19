@@ -160,20 +160,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         com.example.download.DownloadHeaders.defaultUserAgent(streamUrl)
 
     /**
-     * Mirrors AnyFilm_Fix's download permission flow: on the first tap without shared-storage
-     * permission, explain why and open the system grant screen (All-files access on Android 11+,
-     * WRITE_EXTERNAL_STORAGE runtime permission below that). If the user taps again without
-     * granting (even after process death while Settings was open), downloads proceed into the
-     * writable app-specific fallback folder instead of failing at 0 MB.
+     * Triggers Android's standard runtime storage/media permission popup once if not granted yet,
+     * never opening system Settings. Downloads proceed immediately into the writable directory.
      */
     private fun ensureStorageAccess(context: Context): Boolean {
         if (prefs.downloadStorageMode == "sdcard") return true
         if (!com.example.download.DownloadStorageAccess.needsPublicStorageAccess(context)) return true
         if (!prefs.downloadStorageAccessAsked) {
             prefs.downloadStorageAccessAsked = true
-            safeToast(context, "Allow all files access so AnyFilm can save downloads to Movies/AnyFilm", Toast.LENGTH_LONG)
             com.example.download.DownloadStorageAccess.requestPublicStorageAccess(context)
-            return false
         }
         return true
     }
@@ -1137,7 +1132,11 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 updateJobState(downloadId, "RUNNING", if (partFile.exists()) partFile.length() else 0L)
 
-                val engine = DirectDownloadEngine(OkHttpFetcher(connectTimeoutMs = 20_000, readTimeoutMs = 45_000))
+                val engine = DirectDownloadEngine(
+                    fetcher = OkHttpFetcher(connectTimeoutMs = 20_000, readTimeoutMs = 45_000),
+                    maxRetries = 3,
+                    retryBackoffMs = 1_000L
+                )
                 val resume = partFile.exists() && DirectCheckpointStore.read(partFile) != null
                 var lastUiUpdateMs = 0L
                 val result = engine.download(
@@ -1306,7 +1305,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 m3u8Url.contains("laggedduringcutscene", ignoreCase = true) ||
                 m3u8Url.contains("anipixcdn", ignoreCase = true)
 
-        var defaultUserAgent = if (isAniFamStream) "okhttp/4.12.0" else "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
+        var defaultUserAgent = com.example.download.DownloadHeaders.defaultUserAgent(m3u8Url)
         var defaultReferer: String? = null
         var defaultOrigin: String? = null
 

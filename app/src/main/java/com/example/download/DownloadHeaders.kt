@@ -8,17 +8,28 @@ package com.example.download
 object DownloadHeaders {
     const val MOVIEBOX_UA = "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
     const val ANIFAM_UA = "okhttp/4.12.0"
+    const val CASTLE_UA = "okhttp/4.9.0"
 
     private val ANIFAM_HOSTS = listOf(
         "anifam", "zokoanime", "dramahot", "shiora", "embermeadow", "megaplay",
         "laggedduringcutscene", "anipixcdn"
     )
 
+    private val CASTLE_HOSTS = listOf(
+        "fcxmb.com", "hls_mps", "hwnou.com"
+    )
+
     fun isAniFamUrl(url: String): Boolean =
         ANIFAM_HOSTS.any { url.contains(it, ignoreCase = true) }
 
-    fun defaultUserAgent(url: String): String =
-        if (isAniFamUrl(url)) ANIFAM_UA else MOVIEBOX_UA
+    fun isCastleUrl(url: String): Boolean =
+        CASTLE_HOSTS.any { url.contains(it, ignoreCase = true) }
+
+    fun defaultUserAgent(url: String): String = when {
+        isCastleUrl(url) -> CASTLE_UA
+        isAniFamUrl(url) -> ANIFAM_UA
+        else -> MOVIEBOX_UA
+    }
 
     fun build(cookies: String, defaultUserAgent: String): MutableMap<String, String> {
         val headers = linkedMapOf("User-Agent" to defaultUserAgent)
