@@ -11,6 +11,18 @@ import java.io.File
 /** Round-trip tests for [DownloadJobStore] backed by [InMemoryKeyValueStore] (pure JVM). */
 class DownloadJobStoreTest {
 
+    @Test
+    fun castleAudioSurvivesRestartAndQualityChange() {
+        val storage = InMemoryKeyValueStore()
+        val audio = com.example.data.castle.CastleAudio("1003", "en", 1, 3, false)
+        val job = newRow().copy(castleAudio = audio)
+        DownloadJobStore(storage).upsert(job)
+        val restored = requireNotNull(DownloadJobStore(storage).find(job.id))
+        assertEquals(audio, restored.castleAudio)
+        DownloadJobStore(storage).upsert(restored.copy(quality = "720p", state = "PAUSED"))
+        assertEquals(audio, DownloadJobStore(storage).find(job.id)?.castleAudio)
+    }
+
     private fun newRow(
         id: Long = 1L,
         url: String = "https://cdn.example.com/movie.m3u8",

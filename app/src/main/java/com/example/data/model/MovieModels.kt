@@ -79,7 +79,8 @@ data class StreamItem(
     val quality: String, // 720p, 1080p, 4K
     val url: String,
     val size: String = "1.2 GB",
-    val cookie: String = ""
+    val cookie: String = "",
+    @Transient val castleAudio: com.example.data.castle.CastleAudio? = null
 )
 
 @JsonClass(generateAdapter = true)
