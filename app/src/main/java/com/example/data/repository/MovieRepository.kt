@@ -630,7 +630,7 @@ class MovieRepository(
         return subjectId.startsWith("pikashow_")
     }
 
-    private fun isCastleSubject(subjectId: String): Boolean {
+    internal fun isCastleSubject(subjectId: String): Boolean {
         return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
     }
 

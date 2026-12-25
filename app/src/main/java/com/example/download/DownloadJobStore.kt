@@ -1,5 +1,6 @@
 package com.example.download
 
+import com.example.data.castle.CastleAudio
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,7 +37,8 @@ class DownloadJobStore(private val storage: KeyValueStore) {
         val quality: String,
         val posterUrl: String,
         val createdAt: Long,
-        val updatedAt: Long
+        val updatedAt: Long,
+        val castleAudio: CastleAudio? = null
     )
 
     fun all(): List<JobRow> {
@@ -59,7 +61,14 @@ class DownloadJobStore(private val storage: KeyValueStore) {
                     quality = o.optString("quality", ""),
                     posterUrl = o.optString("posterUrl", ""),
                     createdAt = o.optLong("createdAt", 0L),
-                    updatedAt = o.optLong("updatedAt", 0L)
+                    updatedAt = o.optLong("updatedAt", 0L),
+                    castleAudio = o.optJSONObject("castleAudio")?.let {
+                        CastleAudio(
+                            it.getString("id"), it.optString("language").ifBlank { null },
+                            it.optInt("index", -1).takeIf { index -> index >= 0 },
+                            it.getInt("count"), it.getBoolean("individual"), it.optString("url").ifBlank { null }
+                        )
+                    }
                 )
             }
         } catch (_: Exception) {
@@ -105,6 +114,10 @@ class DownloadJobStore(private val storage: KeyValueStore) {
         .put("posterUrl", r.posterUrl)
         .put("createdAt", r.createdAt)
         .put("updatedAt", r.updatedAt)
+        .put("castleAudio", r.castleAudio?.let {
+            JSONObject().put("id", it.id).put("language", it.language).put("index", it.embeddedIndex)
+                .put("count", it.embeddedCount).put("individual", it.individual).put("url", it.audioUrl)
+        })
 }
 
 /** Minimal key-value abstraction so DownloadJobStore stays JVM-testable. */

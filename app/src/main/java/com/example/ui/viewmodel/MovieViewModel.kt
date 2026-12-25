@@ -1428,7 +1428,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             val extractedLang = titleMatch?.groupValues?.find { v -> v.isNotEmpty() && v != titleMatch.value } ?: ""
             extractedLang.isNotEmpty() && detector.name.contains(extractedLang, ignoreCase = true)
         } ?: detail.resourceDetectors.firstOrNull()
-        selectedResource = autoMatch
+        selectedResource = manualCastleResource?.takeIf { detail.id.startsWith("castle_") } ?: autoMatch
 
         if (!isAniFam && autoMatch != null && autoMatch.resourceId.startsWith("dub_")) {
             val dubSubjectId = autoMatch.resourceId.substringAfter("dub_")
@@ -1465,7 +1465,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // A slow result from an earlier Castle language or episode must never replace a newer one.
+    private var castleRequest = 0L
+    private var manualCastleResource: com.example.data.model.ResourceDetector? = null
+
     fun selectSubject(subject: MovieSubject) {
+        castleRequest++
+        manualCastleResource = null
         maxSeasonLimitConstraint = parseMaxSeasonFromName(subject.name)
         currentEpisode = null
         playInfo = null
@@ -1552,6 +1558,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val fullDetail = repository.getDetail(subject.id)
                 if (fullDetail != null) {
+                    if (fullDetail.id.startsWith("castle_") && selectedSubject?.id != subject.id) return@launch
                     setupSubjectWithDetail(fullDetail)
                     if (isAniFam || isCastle || isMxPlayer) {
                         detailRecommendations = repository.getDetailRec(subject.id)
@@ -1631,6 +1638,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        val castle = subject.id.startsWith("castle_")
+        val request = if (castle) ++castleRequest else null
+        if (castle) streamRefreshError = null
         viewModelScope.launch {
             if (needsSeasonSync && episodesList.none { it.seasonNumber == episode.seasonNumber }) {
                 try {
@@ -1661,6 +1671,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else 0L
 
+                if (request != null && request != castleRequest) return@launch
                 currentEpisode = episode
                 playbackProgressMs = resumePos
                 mediaDurationMs = existingProgress?.totalTime ?: 0L
@@ -1672,16 +1683,18 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     resourceId = selectedResource?.resourceId
                 )
 
+                if (request != null && request != castleRequest) return@launch
                 applyMxPlayerAudioTracks(subject)
                 selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
                 selectedSubtitle = if (isDubSelected) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
-                isPlaying = true
+                isPlaying = !castle || selectedStream != null
+                if (castle && selectedStream == null) streamRefreshError = "Selected audio unavailable."
                 playInfo = resolvedPlayInfo
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to fetch episode play info", e)
             } finally {
-                isPlaybackLoading = false
+                if (request == null || request == castleRequest) isPlaybackLoading = false
             }
         }
     }
@@ -1697,6 +1710,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         val episode = currentEpisode
         android.util.Log.i("MovieViewModel", "retryCurrentStream: re-resolving stream at ${resumePositionMs}ms")
         isPlaybackLoading = true
+        val castle = subject.id.startsWith("castle_")
+        val request = if (castle) ++castleRequest else null
+        if (castle) streamRefreshError = null
         viewModelScope.launch {
             try {
                 val resolvedPlayInfo = if (episode != null && subject.isTvShow) {
@@ -1711,9 +1727,12 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     repository.getPlayInfo(subject.id, 0, 0, resourceId = selectedResource?.resourceId)
                 }
 
+                if (request != null && request != castleRequest) return@launch
                 applyMxPlayerAudioTracks(subject)
-                val newStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+                val quality = if (castle) selectedStream?.quality ?: defaultStreamQuality else defaultStreamQuality
+                val newStream = selectStreamByPreference(resolvedPlayInfo.streamList, quality)
                 if (newStream == null) {
+                    if (castle) restorePlayingLanguage()
                     streamRefreshError = "Could not find a playable stream. Please try again."
                     return@launch
                 }
@@ -1736,11 +1755,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 // even when the re-resolved URL is identical to the expired one).
                 onStreamResolved?.invoke()
             } catch (e: Exception) {
+                if (request != null && request != castleRequest) return@launch
+                if (castle) restorePlayingLanguage()
                 android.util.Log.e("MovieViewModel", "retryCurrentStream failed", e)
                 streamRefreshError = "Stream refresh failed. Please check your connection and try again."
                 // Leave playbackProgressMs untouched so the user keeps their resume position.
             } finally {
-                isPlaybackLoading = false
+                if (request == null || request == castleRequest) isPlaybackLoading = false
             }
         }
     }
@@ -1837,8 +1858,10 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         streamUrl: String,
         cookies: String = "",
         subtitles: List<SubtitleItem> = emptyList(),
-        targetQuality: String? = null
+        targetQuality: String? = null,
+        castleAudio: com.example.data.castle.CastleAudio? = null
     ) = downloadsViewModel.startDownload(
+        castleAudio = castleAudio,
         context = context,
         subject = subject,
         safeTitle = safeTitle,
@@ -1934,6 +1957,9 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         if (playInfo == null) {
             playInfo = PlayInfo()
         }
+        val castle = subject.id.startsWith("castle_")
+        val request = if (castle) ++castleRequest else null
+        if (castle) streamRefreshError = null
         viewModelScope.launch {
             try {
                 val resolvedPlayInfo = repository.getPlayInfo(
@@ -1952,6 +1978,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val existingProgress = repository.getHistoryById("${prefix}_$cleanSubjectId")
                     ?: repository.getHistoryById(subject.id)
+                if (request != null && request != castleRequest) return@launch
                 if (existingProgress != null) {
                     playbackProgressMs = existingProgress.seeTime
                     mediaDurationMs = existingProgress.totalTime
@@ -1964,12 +1991,13 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
                 selectedSubtitle = if (isDubSelected) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
-                isPlaying = true
+                isPlaying = !castle || selectedStream != null
+                if (castle && selectedStream == null) streamRefreshError = "Selected audio unavailable."
                 playInfo = resolvedPlayInfo
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to fetch movie play info", e)
             } finally {
-                isPlaybackLoading = false
+                if (request == null || request == castleRequest) isPlaybackLoading = false
             }
         }
     }
@@ -1988,8 +2016,20 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun restorePlayingLanguage() {
+        val audio = selectedStream?.castleAudio ?: return
+        val previous = selectedSubject?.resourceDetectors?.find { it.resourceId == audio.id } ?: return
+        selectedResource = previous
+        manualCastleResource = previous
+    }
+
     fun selectLanguageResource(resource: com.example.data.model.ResourceDetector) {
         selectedResource = resource
+        if (selectedSubject?.id?.startsWith("castle_") == true) {
+            manualCastleResource = resource
+            retryCurrentStream(playbackProgressMs)
+            return
+        }
         if ((isMxPlayer || selectedSubject?.id?.startsWith("mxplayer_") == true) && resource.resourceId.startsWith("mx_audio_")) {
             return
         }

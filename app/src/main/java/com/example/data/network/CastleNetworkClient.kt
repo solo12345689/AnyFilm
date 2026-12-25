@@ -1,5 +1,8 @@
 package com.example.data.network
 
+import com.example.data.castle.CastleAudio
+import com.example.data.castle.audioUrl
+
 import android.util.Base64
 import android.util.Log
 import com.example.data.model.*
@@ -60,20 +63,7 @@ object CastleNetworkClient {
         detailCache.clear()
     }
 
-    val KNOWN_LANGUAGE_IDS = mapOf(
-        "english" to "1003",
-        "hindi" to "1018",
-        "tamil" to "1033",
-        "telugu" to "1037",
-        "malayalam" to "1039",
-        "kannada" to "1035",
-        "marathi" to "1038",
-        "punjabi" to "1063",
-        "bengali" to "1041",
-        "japanese" to "1004",
-        "korean" to "1005",
-        "chinese" to "1002"
-    )
+    val KNOWN_LANGUAGE_IDS = CastleAudio.ids
 
     // ── Key Resolution & AES Decryption ──────────────────────────────────────────
 
@@ -946,41 +936,27 @@ object CastleNetworkClient {
 
         val targetDataObj = if (targetMovieId != cleanId) {
             val sJson = executeGet("film-api/v1.9.9/movie", mapOf("movieId" to targetMovieId))
-            sJson?.optJSONObject("data") ?: dataObj
+            sJson?.optJSONObject("data") ?: return@withContext PlayInfo()
         } else dataObj
 
         val episodesArr = targetDataObj?.optJSONArray("episodes")
         var epId = targetMovieId
         var foundEp: JSONObject? = null
         if (episodesArr != null && episodesArr.length() > 0) {
-            foundEp = (0 until episodesArr.length()).mapNotNull { episodesArr.optJSONObject(it) }
-                .find { it.optInt("number") == episodeNumber } ?: episodesArr.optJSONObject(0)
+            foundEp = if (episodeNumber <= 0) episodesArr.optJSONObject(0) else {
+                val index = (0 until episodesArr.length()).firstOrNull {
+                    episodesArr.optJSONObject(it)?.optInt("number", it + 1) == episodeNumber
+                } ?: return@withContext PlayInfo()
+                episodesArr.optJSONObject(index)
+            }
             epId = foundEp?.optString("id", targetMovieId) ?: targetMovieId
         }
 
-        // Determine languageId if requested
-        var langId: String? = null
-        if (!resourceId.isNullOrBlank()) {
-            if (resourceId.all { it.isDigit() }) {
-                langId = resourceId
-            } else {
-                val tracks = foundEp?.optJSONArray("tracks")
-                if (tracks != null) {
-                    for (i in 0 until tracks.length()) {
-                        val t = tracks.optJSONObject(i) ?: continue
-                        if (t.optString("languageName").equals(resourceId, ignoreCase = true) ||
-                            t.optString("languageId") == resourceId ||
-                            t.optString("abbreviate").equals(resourceId, ignoreCase = true)) {
-                            langId = t.optString("languageId")
-                            break
-                        }
-                    }
-                }
-                if (langId == null) {
-                    langId = KNOWN_LANGUAGE_IDS[resourceId.lowercase()]
-                }
-            }
+        val tracks = foundEp?.optJSONArray("tracks") ?: targetDataObj?.optJSONArray("tracks")
+        val selection = resourceId?.takeIf { it.isNotBlank() }?.let {
+            CastleAudio.resolve(tracks, it) ?: return@withContext PlayInfo()
         }
+        val langId = selection?.id
 
         // Call getVideo2
         val body = JSONObject().apply {
@@ -996,11 +972,16 @@ object CastleNetworkClient {
             put("resolution", "2") // 720p base
             put("packageName", PACKAGE_NAME)
             if (!langId.isNullOrBlank()) {
-                put("languageId", langId)
+                put("languageId", langId.toIntOrNull() ?: langId)
             }
         }
 
-        val vidJson = executePost("film-api/v2.0.1/movie/getVideo2", emptyMap(), body) ?: return@withContext PlayInfo()
+        fun requestVideo() = executePost("film-api/v2.0.1/movie/getVideo2", emptyMap(), body)
+        val first = requestVideo()
+        val vidJson = if (first == null || first.optInt("code", 200) >= 500) {
+            kotlinx.coroutines.delay(750)
+            requestVideo() ?: return@withContext PlayInfo()
+        } else first
         val streamData = vidJson.optJSONObject("data") ?: return@withContext PlayInfo()
         val baseVideoUrl = streamData.optString("videoUrl")
         if (baseVideoUrl.isBlank()) return@withContext PlayInfo()
@@ -1059,7 +1040,12 @@ object CastleNetworkClient {
             }
         }
 
-        PlayInfo(streamList = streams, subTitleList = subtitles)
+        val audio = selection?.let {
+            val sidecar = (it.audioUrl ?: streamData.audioUrl())?.takeUnless { url -> url == baseVideoUrl }
+            val confirmed = streamData.optString("languageId") == it.id
+            it.copy(audioUrl = sidecar, individual = it.individual || (it.embeddedCount == 0 && confirmed))
+        }
+        PlayInfo(streamList = streams.map { it.copy(castleAudio = audio) }, subTitleList = subtitles)
     }
 
     private fun mapContentItem(item: JSONObject): MovieSubject? {
