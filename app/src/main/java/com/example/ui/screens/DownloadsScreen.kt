@@ -1024,8 +1024,13 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                             val isExpanded = expandedShows.contains(showName)
                             val anyFilmDir = remember {
                                 val base = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES)
-                                val primary = java.io.File(base, "AnyFilm")
-                                if (primary.exists()) primary else java.io.File(base, "Genga World")
+                                val branded = java.io.File(base, "MovieHouse")
+                                val legacy = java.io.File(base, "AnyFilm")
+                                when {
+                                    branded.exists() -> branded
+                                    legacy.exists() -> legacy
+                                    else -> java.io.File(base, "Genga World")
+                                }
                             }
                             val safeShowPrefix = remember(showName) { showName.replace(Regex("[^a-zA-Z0-9.-]"), "_") }
 
