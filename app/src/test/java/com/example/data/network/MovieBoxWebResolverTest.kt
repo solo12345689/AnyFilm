@@ -68,6 +68,21 @@ class MovieBoxWebResolverTest {
     }
 
     @Test
+    fun knownPlaceholderSignaturesAreRejectedButCdnHostnameIsNot() {
+        assertTrue(
+            MovieBoxWebContract.isPlaceholderUrl(
+                "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4"
+            )
+        )
+        assertTrue(MovieBoxWebContract.isPlaceholderUrl("https://cdn.example/video/notice.mp4"))
+        assertFalse(
+            MovieBoxWebContract.isPlaceholderUrl(
+                "https://macdn.aoneroom.com/media/full-length-feature-film-1080.mp4"
+            )
+        )
+    }
+
+    @Test
     fun restrictedAndLockedFlagsReturnNoSource() {
         val limited = JSONObject("""{"code":0,"data":{"hasResource":true,"limited":true,"vipLocked":false,"streams":[]}}""")
         assertTrue(MovieBoxWebContract.parsePlay(limited).restricted)
