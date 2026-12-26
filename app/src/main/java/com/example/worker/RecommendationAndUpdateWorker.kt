@@ -140,7 +140,7 @@ class RecommendationAndUpdateWorker(
             val release = JSONObject(body)
             val versionName = release.optString("tag_name", "").removePrefix("v").trim()
             val changelog = release.optString("body", "").trim()
-            val remoteVersionCode = Regex("""versionCode\\s*[:=]\\s*(\\d+)""")
+            val remoteVersionCode = Regex("""versionCode\s*[:=]?\s*(\d+)""")
                 .find(changelog)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
             val assets = release.optJSONArray("assets") ?: return
             var downloadUrl = ""
