@@ -277,12 +277,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val sectionItems = sections.flatMap { it.items }.distinctBy { it.id }
-                val categories = if (sectionItems.isNotEmpty()) {
-                    sectionItems
-                } else if (cachedCat.isNotEmpty()) {
-                    cachedCat
-                } else {
-                    withContext(Dispatchers.IO) { repository.getCategoryList(tabId, 1, 30) }
+                val responseList = repository.getCachedCategoryList(tabId)
+                val categories = responseList.ifEmpty {
+                    sectionItems.ifEmpty {
+                        if (cachedCat.isNotEmpty()) cachedCat
+                        else withContext(Dispatchers.IO) { repository.getCategoryList(tabId, 1, 30) }
+                    }
                 }
                 if (categories.isNotEmpty() && selectedCategoryTab == tabId) {
                     categoryCache["${currentProviderKey}_$tabId"] = categories
@@ -351,10 +351,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val sectionItems = sections.flatMap { it.items }.distinctBy { it.id }
-                val categories = if (sectionItems.isNotEmpty()) {
-                    sectionItems
-                } else {
-                    withContext(Dispatchers.IO) { repository.getCategoryList(categoryId, 1, 30) }
+                val responseList = repository.getCachedCategoryList(categoryId)
+                val categories = responseList.ifEmpty {
+                    sectionItems.ifEmpty {
+                        withContext(Dispatchers.IO) { repository.getCategoryList(categoryId, 1, 30) }
+                    }
                 }
                 if (categories.isNotEmpty() && selectedCategoryTab == categoryId) {
                     categoryCache["${currentProviderKey}_$categoryId"] = categories
