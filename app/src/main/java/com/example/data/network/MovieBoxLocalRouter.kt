@@ -3757,7 +3757,7 @@ class MovieBoxLocalRouter(private val context: Context) {
         }
         return try {
             val request = Request.Builder()
-                .url(MovieBoxWebContract.WEB_API + "/wefeed-h5api-bff/home")
+                .url(MovieBoxWebContract.WEB_API + "/wefeed-h5api-bff/home?host=" + MovieBoxWebContract.UPSTREAM_HOST)
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
                 .header("X-Client-Info", "{\"timezone\":\"Asia/Kolkata\"}")
@@ -3788,10 +3788,10 @@ class MovieBoxLocalRouter(private val context: Context) {
         }
     }
 
-    private fun webGetJson(pathWithQuery: String, detailPath: String? = null, postBody: String? = null): org.json.JSONObject? {
+    private fun webGetJson(pathWithQuery: String, detailPath: String? = null, postBody: String? = null, refererOverride: String? = null): org.json.JSONObject? {
         var bearer = webBearer() ?: return null
         for (attempt in 0..1) {
-            val referer = if (!detailPath.isNullOrEmpty()) {
+            val referer = refererOverride ?: if (!detailPath.isNullOrEmpty()) {
                 "${MovieBoxWebContract.ORIGIN}/detail/$detailPath"
             } else {
                 "${MovieBoxWebContract.ORIGIN}/"
@@ -3890,7 +3890,8 @@ class MovieBoxLocalRouter(private val context: Context) {
         val detailPath = movieBoxDetailPath(subjectId, detailUrl) ?: return null
         val playJson = webGetJson(
             MovieBoxWebContract.buildPlayPath(subjectId, season, episode, detailPath),
-            detailPath
+            detailPath,
+            refererOverride = MovieBoxWebContract.buildPlayerReferer(subjectId, season, episode, detailPath)
         ) ?: return null
         val play = MovieBoxWebContract.parsePlay(playJson, season, episode)
         if (play.streams.isEmpty()) {
