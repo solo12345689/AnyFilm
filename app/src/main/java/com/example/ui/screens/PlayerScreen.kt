@@ -271,24 +271,13 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     val selectedCookie = selectedStream?.cookie ?: ""
     val subtitleUrl = viewModel.selectedSubtitle?.url
 
-    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam) {
-        val map = mutableMapOf<String, String>()
-        map["User-Agent"] = if (viewModel.isAniFam) "okhttp/4.12.0" else "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
-        if (viewModel.isAniFam || rawUrl.contains("dramahot.top") || rawUrl.contains("zokoanime") || rawUrl.contains("hakunaymatata")) {
-            map["Referer"] = "https://zokoanime.video/"
-            map["Origin"] = "https://zokoanime.video"
-        }
-        if (selectedCookie.isNotEmpty()) {
-            if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
-                selectedCookie.split(";").forEach { pair ->
-                    val parts = pair.split("=", limit = 2)
-                    if (parts.size == 2) map[parts[0].trim()] = parts[1].trim()
-                }
-            } else {
-                map["Cookie"] = selectedCookie
-            }
-        }
-        map
+    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam, viewModel.isCastle) {
+        com.example.download.DownloadHeaders.buildForStream(
+            url = rawUrl,
+            cookies = selectedCookie,
+            isAniFam = viewModel.isAniFam,
+            isCastle = viewModel.isCastle
+        )
     }
 
     var activeSheet by remember { mutableStateOf<String?>(null) }
@@ -663,37 +652,20 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     // Update stream and subtitle configuration
     LaunchedEffect(streamUrl, subtitleUrl, viewModel.currentEpisode?.episodeId, mediaRebuildTick) {
         if (streamUrl.isNotEmpty()) {
-            val defaultUa = when {
-                viewModel.isCastle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
-                viewModel.isAniFam -> "okhttp/4.12.0"
-                else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
-            }
+            val requestHeaders = com.example.download.DownloadHeaders.buildForStream(
+                url = streamUrl,
+                cookies = selectedCookie,
+                isAniFam = viewModel.isAniFam,
+                isCastle = viewModel.isCastle
+            )
+            val defaultUa = requestHeaders.remove("User-Agent")
+                ?: com.example.download.DownloadHeaders.defaultUserAgent(streamUrl)
             val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
                 .setUserAgent(defaultUa)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000)
+                .setConnectTimeoutMs(20000)
+                .setReadTimeoutMs(30000)
                 .setAllowCrossProtocolRedirects(true)
-            
-            val requestHeaders = mutableMapOf<String, String>()
-            if (viewModel.isAniFam || streamUrl.contains("dramahot.top") || streamUrl.contains("zokoanime")) {
-                requestHeaders["Referer"] = "https://zokoanime.video/"
-                requestHeaders["Origin"] = "https://zokoanime.video"
-            }
-            if (selectedCookie.isNotEmpty()) {
-                if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
-                    selectedCookie.split(";").forEach { pair ->
-                        val parts = pair.split("=", limit = 2)
-                        if (parts.size == 2) {
-                            requestHeaders[parts[0].trim()] = parts[1].trim()
-                        }
-                    }
-                    requestHeaders["User-Agent"]?.let { ua ->
-                        httpDataSourceFactory.setUserAgent(ua)
-                    }
-                } else {
-                    requestHeaders["Cookie"] = selectedCookie
-                }
-            }
+
             if (requestHeaders.isNotEmpty()) {
                 httpDataSourceFactory.setDefaultRequestProperties(requestHeaders)
             }
@@ -819,32 +791,19 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val (nextUrl, nextCookie) = viewModel.resolveNextEpisodePreload() ?: return@withContext
-                val defaultUa = when {
-                    viewModel.isCastle || nextUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
-                    viewModel.isAniFam -> "okhttp/4.12.0"
-                    else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
-                }
+                val headers = com.example.download.DownloadHeaders.buildForStream(
+                    url = nextUrl,
+                    cookies = nextCookie,
+                    isAniFam = viewModel.isAniFam,
+                    isCastle = viewModel.isCastle
+                )
+                val nextUa = headers.remove("User-Agent")
+                    ?: com.example.download.DownloadHeaders.defaultUserAgent(nextUrl)
                 val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                    .setUserAgent(defaultUa)
-                    .setConnectTimeoutMs(10000)
-                    .setReadTimeoutMs(15000)
+                    .setUserAgent(nextUa)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(20000)
                     .setAllowCrossProtocolRedirects(true)
-                val headers = mutableMapOf<String, String>()
-                if (viewModel.isAniFam || nextUrl.contains("dramahot.top") || nextUrl.contains("zokoanime")) {
-                    headers["Referer"] = "https://zokoanime.video/"
-                    headers["Origin"] = "https://zokoanime.video"
-                }
-                if (nextCookie.isNotEmpty()) {
-                    if (nextCookie.contains("=") && (nextCookie.contains("Referer=") || nextCookie.contains("Origin=") || nextCookie.contains("User-Agent="))) {
-                        nextCookie.split(";").forEach { pair ->
-                            val parts = pair.split("=", limit = 2)
-                            if (parts.size == 2) headers[parts[0].trim()] = parts[1].trim()
-                        }
-                        headers["User-Agent"]?.let { httpFactory.setUserAgent(it) }
-                    } else {
-                        headers["Cookie"] = nextCookie
-                    }
-                }
                 if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
 
                 val cacheFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
