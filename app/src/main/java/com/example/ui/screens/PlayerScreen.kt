@@ -1939,7 +1939,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             }
 
                             // Center Buffering Spinner
-                            if (streamUrl.isEmpty() || isBuffering || viewModel.isPlaybackLoading) {
+                            if (isBuffering || viewModel.isPlaybackLoading) {
                                 CircularProgressIndicator(
                                     color = CinematicRed,
                                     modifier = Modifier
@@ -2544,7 +2544,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     )
                 }
                 // Center loading spinner when controls are hidden and stream is still fetching/buffering
-                if (!isControllerVisible && (streamUrl.isEmpty() || isBuffering || viewModel.isPlaybackLoading)) {
+                if (!isControllerVisible && (isBuffering || viewModel.isPlaybackLoading)) {
                     CircularProgressIndicator(
                         color = CinematicRed,
                         modifier = Modifier.align(Alignment.Center)
