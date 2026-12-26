@@ -20,7 +20,7 @@ object PlayableStreamSelector {
         if (!normalized.startsWith("https://") && !normalized.startsWith("http://")) {
             return false
         }
-        return rejectedUrlMarkers.none(normalized::contains)
+        return rejectedUrlMarkers.none { marker -> normalized.contains(marker) }
     }
 
     fun filter(streams: List<StreamItem>): List<StreamItem> =
