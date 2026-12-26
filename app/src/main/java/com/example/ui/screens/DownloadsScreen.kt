@@ -313,12 +313,12 @@ fun downloadVideo(
             destFile.parentFile?.mkdirs()
             request.setDestinationUri(android.net.Uri.fromFile(destFile))
         } else if (usingPublicDir) {
-            request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_MOVIES, "AnyFilm/$safeShowPrefix/$safeTitle/$fileName")
+            request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_MOVIES, "MovieHouse/$safeShowPrefix/$safeTitle/$fileName")
         } else if (usingAppExternalDir) {
             request.setDestinationInExternalFilesDir(
                 context,
                 android.os.Environment.DIRECTORY_MOVIES,
-                "AnyFilm/$safeShowPrefix/$safeTitle/$fileName"
+                "MovieHouse/$safeShowPrefix/$safeTitle/$fileName"
             )
         } else {
             val destFile = java.io.File(epDir, fileName)
@@ -498,7 +498,7 @@ fun DownloadItemOptionsMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
             shape = RoundedCornerShape(12.dp),
-            containerColor = Color(0xFF222226),
+            containerColor = ObsidianCard,
             tonalElevation = 0.dp,
             shadowElevation = 8.dp
         ) {
@@ -747,10 +747,15 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                 }
 
                 val candidateDirs = buildList {
+                    add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "MovieHouse"))
                     add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "AnyFilm"))
                     context.getExternalFilesDirs(android.os.Environment.DIRECTORY_MOVIES)?.forEach { extDir ->
-                        if (extDir != null) add(java.io.File(extDir, "AnyFilm"))
+                        if (extDir != null) {
+                            add(java.io.File(extDir, "MovieHouse"))
+                            add(java.io.File(extDir, "AnyFilm"))
+                        }
                     }
+                    add(java.io.File(context.filesDir, "MovieHouse"))
                     add(java.io.File(context.filesDir, "AnyFilm"))
                     add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "Genga World"))
                 }.distinctBy { it.absolutePath }
@@ -840,8 +845,13 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                         items(activeDownloads) { active ->
                             val anyFilmDir = remember {
                                 val base = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES)
-                                val primary = java.io.File(base, "AnyFilm")
-                                if (primary.exists()) primary else java.io.File(base, "Genga World")
+                                val branded = java.io.File(base, "MovieHouse")
+                                val legacy = java.io.File(base, "AnyFilm")
+                                when {
+                                    branded.exists() -> branded
+                                    legacy.exists() -> legacy
+                                    else -> java.io.File(base, "Genga World")
+                                }
                             }
                             val safeActiveTitle = remember(active.title) { active.title.replace(Regex("[^a-zA-Z0-9.-]"), "_") }
                             val safeShowPrefix = remember(active.title) {
@@ -851,7 +861,11 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                             val activePosterFile = remember(active.title) {
                                 val searchDirs = mutableListOf<java.io.File>()
                                 searchDirs.add(anyFilmDir)
-                                context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)?.let { searchDirs.add(java.io.File(it, "AnyFilm")) }
+                                context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)?.let {
+                                    searchDirs.add(java.io.File(it, "MovieHouse"))
+                                    searchDirs.add(java.io.File(it, "AnyFilm"))
+                                }
+                                searchDirs.add(java.io.File(context.filesDir, "MovieHouse"))
                                 searchDirs.add(java.io.File(context.filesDir, "AnyFilm"))
 
                                 val extensions = listOf("jpg", "webp", "png", "jpeg")
@@ -974,7 +988,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                     Icon(
                                         imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                                         contentDescription = if (isPaused) "Resume" else "Pause",
-                                        tint = if (isPaused) Color(0xFF10B981) else Color.White,
+                                        tint = if (isPaused) CinematicRed else Color.White,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -1010,8 +1024,13 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                             val isExpanded = expandedShows.contains(showName)
                             val anyFilmDir = remember {
                                 val base = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES)
-                                val primary = java.io.File(base, "AnyFilm")
-                                if (primary.exists()) primary else java.io.File(base, "Genga World")
+                                val branded = java.io.File(base, "MovieHouse")
+                                val legacy = java.io.File(base, "AnyFilm")
+                                when {
+                                    branded.exists() -> branded
+                                    legacy.exists() -> legacy
+                                    else -> java.io.File(base, "Genga World")
+                                }
                             }
                             val safeShowPrefix = remember(showName) { showName.replace(Regex("[^a-zA-Z0-9.-]"), "_") }
 
@@ -1021,7 +1040,11 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                 filesForShow.firstOrNull()?.parentFile?.parentFile?.let { searchDirs.add(it) }
                                 searchDirs.add(anyFilmDir)
                                 java.io.File(anyFilmDir, safeShowPrefix).let { if (it.exists()) searchDirs.add(it) }
-                                context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)?.let { searchDirs.add(java.io.File(it, "AnyFilm")) }
+                                context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)?.let {
+                                    searchDirs.add(java.io.File(it, "MovieHouse"))
+                                    searchDirs.add(java.io.File(it, "AnyFilm"))
+                                }
+                                searchDirs.add(java.io.File(context.filesDir, "MovieHouse"))
                                 searchDirs.add(java.io.File(context.filesDir, "AnyFilm"))
 
                                 val extensions = listOf("jpg", "webp", "png", "jpeg")
@@ -1234,7 +1257,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                                 expanded = showMenuExpanded,
                                                 onDismissRequest = { showMenuExpanded = false },
                                                 shape = RoundedCornerShape(12.dp),
-                                                containerColor = Color(0xFF222226),
+                                                containerColor = ObsidianCard,
                                                 tonalElevation = 0.dp,
                                                 shadowElevation = 8.dp
                                             ) {
@@ -1408,7 +1431,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                         modifier = Modifier.padding(top = 2.dp, bottom = 16.dp)
                     )
 
-                    // 1. AnyFilm Internal Player
+                    // 1. MovieHouse Internal Player
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1424,7 +1447,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                         if (appIcon != null) {
                             AsyncImage(
                                 model = appIcon,
-                                contentDescription = "AnyFilm",
+                                contentDescription = "MovieHouse",
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(10.dp)),
@@ -1444,7 +1467,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "AnyFilm Player",
+                                    text = "MovieHouse Player",
                                     color = TextPrimary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold

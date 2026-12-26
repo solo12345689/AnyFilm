@@ -142,9 +142,9 @@ fun SplashScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF140204),
+                        Color(0xFF170D2B),
                         ObsidianDark,
-                        Color(0xFF07080D)
+                        Color(0xFF07060D)
                     )
                 )
             ),
@@ -159,8 +159,8 @@ fun SplashScreen(
         ) {
             // Standalone App Logo sitting cleanly on dark background
             androidx.compose.foundation.Image(
-                painter = painterResource(id = R.drawable.ic_popup_logo),
-                contentDescription = "AnyFilm Logo",
+                painter = painterResource(id = R.drawable.moviehouse_launcher_mark),
+                contentDescription = "MovieHouse Logo",
                 modifier = Modifier.size(110.dp)
             )
 
@@ -169,9 +169,9 @@ fun SplashScreen(
             // Cinematic App Title
             Text(
                 text = buildAnnotatedString {
-                    append("ANY")
-                    withStyle(SpanStyle(color = Color(0xFFFF2A6D))) {
-                        append("FILM")
+                    append("MOVIE")
+                    withStyle(SpanStyle(color = CinematicRed)) {
+                        append("HOUSE")
                     }
                 },
                 fontSize = 24.sp,
@@ -428,8 +428,8 @@ fun TelegramJoinDialog(
             ) {
                 // App Logo sitting cleanly on dark background
                 Image(
-                    painter = painterResource(id = R.drawable.ic_popup_logo),
-                    contentDescription = "AnyFilm Logo",
+                    painter = painterResource(id = R.drawable.moviehouse_launcher_mark),
+                    contentDescription = "MovieHouse Logo",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.size(76.dp)
                 )
@@ -439,11 +439,11 @@ fun TelegramJoinDialog(
                 // Title
                 Text(
                     text = buildAnnotatedString {
-                        append("Join the Any")
-                        withStyle(SpanStyle(color = Color(0xFFFF2A6D))) {
-                            append("Film")
+                        append("Join the ")
+                        withStyle(SpanStyle(color = CinematicRed)) {
+                            append("MovieHouse")
                         }
-                        append(" Family")
+                        append(" Community")
                     },
                     color = Color.White,
                     fontSize = 20.sp,
@@ -551,8 +551,8 @@ fun ForceUpdateFullScreen(
         ) {
             // Standalone App Logo sitting cleanly on dark background
             Image(
-                painter = painterResource(id = R.drawable.ic_popup_logo),
-                contentDescription = "AnyFilm",
+                painter = painterResource(id = R.drawable.moviehouse_launcher_mark),
+                contentDescription = "MovieHouse",
                 modifier = Modifier.size(100.dp)
             )
 
