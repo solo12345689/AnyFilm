@@ -258,6 +258,34 @@ object VideoCacheManager {
 }
 
 
+
+private fun playbackFailureMessage(error: androidx.media3.common.PlaybackException): String {
+    var cause: Throwable? = error
+    repeat(8) {
+        when (val current = cause) {
+            is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException -> {
+                return when (current.responseCode) {
+                    401, 403 -> "The selected provider source rejected the video request (HTTP ${current.responseCode}). Try another source or server from the same provider."
+                    404, 410 -> "The selected provider video source is no longer available (HTTP ${current.responseCode}). Try another source from the same provider."
+                    429 -> "The provider is temporarily rate-limiting video requests (HTTP 429). Wait briefly or select a lower quality."
+                    in 500..599 -> "The provider video server is temporarily unavailable (HTTP ${current.responseCode}). Try again shortly."
+                    else -> "The provider video server returned HTTP ${current.responseCode}."
+                }
+            }
+            is java.net.UnknownHostException ->
+                return "Could not reach the provider's video server. Check your connection or DNS settings."
+            is java.net.SocketTimeoutException ->
+                return "The provider's video server took too long to respond. Try again or select a lower quality."
+            is java.net.ConnectException ->
+                return "Could not connect to the provider's video server. Check your internet connection."
+            is androidx.media3.common.ParserException ->
+                return "The provider returned a video format the player could not read."
+        }
+        cause = current?.cause
+    }
+    return "Playback failed (${error.errorCodeName}). Try another quality or server from the same provider."
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(viewModel: MovieViewModel) {
@@ -267,7 +295,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
     val selectedStream = viewModel.selectedStream
     val rawUrl = selectedStream?.url ?: ""
-    val streamUrl = if (rawUrl == "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4") "" else rawUrl
+    val streamUrl = rawUrl.takeIf {
+        com.example.data.model.PlayableStreamSelector.isPlayableUrl(it)
+    }.orEmpty()
     val selectedCookie = selectedStream?.cookie ?: ""
     val subtitleUrl = viewModel.selectedSubtitle?.url
 
@@ -1006,7 +1036,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     }
                 } else {
                     isRetryingStream = false
-                    playbackError = "Playback failed. Please select another quality or episode."
+                    playbackError = playbackFailureMessage(error)
                 }
             }
 
@@ -2542,7 +2572,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 // Playback error / stream refresh banner (kept above the spinner)
                 if (playbackError != null || viewModel.streamRefreshError != null) {
                     Text(
-                        text = playbackError ?: viewModel.streamRefreshError ?: "",
+                        text = viewModel.streamRefreshError ?: playbackError ?: "",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
