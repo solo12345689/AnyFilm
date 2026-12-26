@@ -592,13 +592,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         } ?: streamList.firstOrNull()
     }
 
-    private fun isUsableStreamUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val lower = url.lowercase()
-        return !lower.contains("b164fbfb4347792950bdfbfb563d39d9") &&
-            !lower.contains("please_update") &&
-            !lower.contains("update_app")
-    }
+    private fun isUsableStreamUrl(url: String?): Boolean =
+        com.example.data.model.PlayableStreamSelector.isPlayableUrl(url)
 
     private suspend fun resolveTargetSubjectForDownload(subject: MovieSubject, isAniFam: Boolean): MovieSubject {
         if (!subject.id.startsWith("tmdb_") || isAniFam) return subject
