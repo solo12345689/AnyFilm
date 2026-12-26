@@ -498,7 +498,7 @@ fun DownloadItemOptionsMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
             shape = RoundedCornerShape(12.dp),
-            containerColor = Color(0xFF222226),
+            containerColor = ObsidianCard,
             tonalElevation = 0.dp,
             shadowElevation = 8.dp
         ) {
@@ -988,7 +988,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                     Icon(
                                         imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                                         contentDescription = if (isPaused) "Resume" else "Pause",
-                                        tint = if (isPaused) Color(0xFF10B981) else Color.White,
+                                        tint = if (isPaused) CinematicRed else Color.White,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -1257,7 +1257,7 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                                                 expanded = showMenuExpanded,
                                                 onDismissRequest = { showMenuExpanded = false },
                                                 shape = RoundedCornerShape(12.dp),
-                                                containerColor = Color(0xFF222226),
+                                                containerColor = ObsidianCard,
                                                 tonalElevation = 0.dp,
                                                 shadowElevation = 8.dp
                                             ) {
