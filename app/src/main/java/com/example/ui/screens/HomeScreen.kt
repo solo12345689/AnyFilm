@@ -56,6 +56,7 @@ import com.example.ui.viewmodel.MovieViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(viewModel: MovieViewModel) {
     val trending by viewModel.trendingMovies.collectAsState()
