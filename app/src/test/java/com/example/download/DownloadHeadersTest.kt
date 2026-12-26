@@ -93,4 +93,14 @@ class DownloadHeadersTest {
         assertEquals("https://megaplay.buzz", headers["Origin"])
         assertFalse(headers.containsKey("Cookie"))
     }
+
+    @Test
+    fun existingProviderStreamsAreRoutedByTheirActualMediaType() {
+        assertTrue(DownloadHeaders.isHlsStream("https://moviebox.example/title/index.m3u8"))
+        assertTrue(DownloadHeaders.isHlsStream("https://fcxmb.com/title/video", isCastle = true))
+        assertTrue(DownloadHeaders.isHlsStream("https://megaplay.buzz/title/video", isAniFam = true))
+        assertFalse(DownloadHeaders.isHlsStream("https://megaplay.buzz/title/video.mp4", isAniFam = true))
+        assertFalse(DownloadHeaders.isHlsStream("https://fcxmb.com/title/video.mp4", isCastle = true))
+        assertFalse(DownloadHeaders.isHlsStream("https://moviebox.example/title/video.mp4?token=abc"))
+    }
 }
