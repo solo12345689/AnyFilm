@@ -231,7 +231,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
                         val assetName = asset.optString("name", "")
-                        if (assetName.endsWith(".apk", ignoreCase = true)) {
+                        if (assetName.equals("MovieHouse.apk", ignoreCase = true)) {
                             downloadUrl = asset.optString("browser_download_url", "").trim()
                             if (downloadUrl.isNotEmpty()) break
                         }
