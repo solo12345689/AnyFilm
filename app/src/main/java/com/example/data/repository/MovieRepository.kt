@@ -633,21 +633,15 @@ class MovieRepository(
         }
     }
 
-    private fun isPikaShowSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("pikashow_")
-    }
+    // Provider-prefixed legacy IDs must never activate a secondary source.
+    // Every new catalogue, detail, episode and stream request stays on MovieBox.
+    private fun isPikaShowSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
-    private fun isCastleSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
-    }
+    private fun isCastleSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
-    private fun isAniFamSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
-    }
+    private fun isAniFamSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
-    private fun isMxPlayerSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("mxplayer_") || (isMxPlayer && !subjectId.startsWith("castle_") && !subjectId.startsWith("anifam_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
-    }
+    private fun isMxPlayerSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
     private fun parseAniFamId(subjectId: String): Int? {
         return subjectId.removePrefix("anifam_").toIntOrNull()
@@ -1120,100 +1114,17 @@ class MovieRepository(
     }
 
     suspend fun getSearchSuggestions(query: String? = null): List<String> = withContext(Dispatchers.IO) {
-        val cleanQuery = query?.trim()
-        if (!cleanQuery.isNullOrEmpty()) {
-            val tmdbSuggestions = try {
-                com.example.data.network.TmdbOttService.searchSuggestions(cleanQuery, animeOnly = isAniFam)
-            } catch (_: Exception) {
+        try {
+            val cleanQuery = query?.trim().orEmpty()
+            val response = api.getSearchSuggestions(cleanQuery.ifEmpty { null })
+            if (response.code == 0 || response.code == 200) {
+                response.data.distinctBy { it.lowercase() }
+            } else {
                 emptyList()
             }
-            if (isAniFam) {
-                val aniFamExtra = if (tmdbSuggestions.size < 6) {
-                    try {
-                        aniFamApi.searchSuggest(cleanQuery).map { it.displayName }
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                } else emptyList()
-                return@withContext (tmdbSuggestions + aniFamExtra).distinctBy { it.lowercase() }.take(15)
-            }
-            if (tmdbSuggestions.isNotEmpty()) {
-                return@withContext tmdbSuggestions
-            }
-            return@withContext try {
-                val response = api.getSearchSuggestions(cleanQuery)
-                if (response.code == 0 || response.code == 200) response.data else emptyList()
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
-
-        if (isCastle) {
-            listOf(
-                "Mirzapur",
-                "Panchayat",
-                "Naruto: Shippuden",
-                "Demon Slayer: Kimetsu no Yaiba",
-                "Jujutsu Kaisen",
-                "Kalki 2898 AD",
-                "Jawan",
-                "Pushpa: The Rise",
-                "Stree 2",
-                "Kota Factory",
-                "Money Heist",
-                "Squid Game",
-                "Stranger Things"
-            )
-        } else if (isAniFam) {
-            listOf(
-                "Solo Leveling",
-                "Demon Slayer: Kimetsu no Yaiba",
-                "Jujutsu Kaisen",
-                "Attack on Titan",
-                "One Piece",
-                "Naruto: Shippuden",
-                "Bleach: Thousand-Year Blood War",
-                "Chainsaw Man",
-                "Spy x Family",
-                "Death Note"
-            )
-        } else {
-            try {
-                val response = api.getSearchSuggestions(null)
-                if ((response.code == 0 || response.code == 200) && response.data.isNotEmpty()) {
-                    response.data
-                } else {
-                    listOf(
-                        "Deadpool & Wolverine",
-                        "Dune: Part Two",
-                        "Loki",
-                        "Stranger Things",
-                        "House of the Dragon",
-                        "Oppenheimer",
-                        "The Boys",
-                        "Avengers: Endgame",
-                        "Breaking Bad",
-                        "Spider-Man: Across the Spider-Verse"
-                    )
-                }
-            } catch (e: Exception) {
-                if (query.isNullOrBlank()) {
-                    listOf(
-                        "Deadpool & Wolverine",
-                        "Dune: Part Two",
-                        "Loki",
-                        "Stranger Things",
-                        "House of the Dragon",
-                        "Oppenheimer",
-                        "The Boys",
-                        "Avengers: Endgame",
-                        "Breaking Bad",
-                        "Spider-Man: Across the Spider-Verse"
-                    )
-                } else {
-                    emptyList()
-                }
-            }
+        } catch (e: Exception) {
+            android.util.Log.w("MovieRepository", "MovieBox search suggestions unavailable: ${e.message}")
+            emptyList()
         }
     }
 
@@ -1225,7 +1136,6 @@ class MovieRepository(
         memoryTrendingCache.clear()
         memoryCategoryCache.clear()
         memorySectionsCache.clear()
-        CastleNetworkClient.clearCache()
     }
 
     // ==================== AniFam Continue Watching & Progress ====================

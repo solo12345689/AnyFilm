@@ -496,21 +496,6 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     val updateDownloadProgress: Int get() = settingsViewModel.updateDownloadProgress
     val updateStatusMessage: String get() = settingsViewModel.updateStatusMessage
     init {
-        com.example.data.network.MxPlayerNetworkClient.init(application)
-        viewModelScope.launch {
-            com.example.data.network.MxPlayerNetworkClient.episodeUpdates.collect { (subId, seasonNum, fullEps) ->
-                if (selectedSubject?.id == subId && selectedSeason == seasonNum && fullEps.isNotEmpty()) {
-                    episodesList = fullEps
-                }
-            }
-        }
-        viewModelScope.launch {
-            com.example.data.network.MxPlayerNetworkClient.ratingUpdates.collect { (subId, rating) ->
-                if (selectedSubject?.id == subId) {
-                    selectedSubject = selectedSubject?.copy(rating = rating)
-                }
-            }
-        }
         // Auto-migrate legacy blocked regions (CA, UK) to Australia (English/Hollywood)
         if (prefs.localIso.lowercase() in listOf("ca", "uk", "gb")) {
             prefs.localIso = "au"
