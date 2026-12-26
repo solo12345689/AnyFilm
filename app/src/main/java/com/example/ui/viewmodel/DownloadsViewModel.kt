@@ -588,7 +588,6 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         if (url.isNullOrBlank()) return false
         val lower = url.lowercase()
         return !lower.contains("b164fbfb4347792950bdfbfb563d39d9") &&
-            !lower.contains("macdn.aoneroom.com") &&
             !lower.contains("please_update") &&
             !lower.contains("update_app")
     }
