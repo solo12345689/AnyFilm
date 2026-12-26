@@ -1,9 +1,9 @@
 package com.example.download
 
 /**
- * Request headers for stream downloads (shared by the in-app engines and legacy
- * DownloadManager retries). MovieBox CDN streams answer HTTP 429 unless the
- * Referer/Origin carried in the stream `cookie` are forwarded to the media request.
+ * Shared HTTP request headers for AnyFilm's existing MovieBox, AniFam and Castle
+ * media sources. Playback and download paths must use the same host-specific
+ * defaults so a URL is not playable in one path and rejected in the other.
  */
 object DownloadHeaders {
     const val MOVIEBOX_UA = "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
@@ -19,6 +19,10 @@ object DownloadHeaders {
         "fcxmb.com", "hls_mps", "hwnou.com"
     )
 
+    private val MEGAPLAY_REFERER_HOSTS = listOf(
+        "shiora", "embermeadow", "megaplay", "laggedduringcutscene"
+    )
+
     fun isAniFamUrl(url: String): Boolean =
         ANIFAM_HOSTS.any { url.contains(it, ignoreCase = true) }
 
@@ -29,6 +33,42 @@ object DownloadHeaders {
         isCastleUrl(url) -> CASTLE_UA
         isAniFamUrl(url) -> ANIFAM_UA
         else -> MOVIEBOX_UA
+    }
+
+    /**
+     * Produces the same header map for Media3 playback, direct MP4 downloads and HLS
+     * playlist/segment requests. Explicit media_headers returned by the provider take
+     * precedence over defaults.
+     */
+    fun buildForStream(
+        url: String,
+        cookies: String,
+        isAniFam: Boolean = false,
+        isCastle: Boolean = false
+    ): MutableMap<String, String> {
+        val aniFamSource = isAniFam || isAniFamUrl(url)
+        val castleSource = isCastle || isCastleUrl(url)
+        val userAgent = when {
+            aniFamSource -> ANIFAM_UA
+            castleSource -> CASTLE_UA
+            else -> MOVIEBOX_UA
+        }
+        val headers = build(cookies, userAgent)
+
+        if (aniFamSource) {
+            when {
+                url.contains("anipixcdn", ignoreCase = true) -> Unit
+                MEGAPLAY_REFERER_HOSTS.any { url.contains(it, ignoreCase = true) } -> {
+                    headers.putIfAbsent("Referer", "https://megaplay.buzz/")
+                    headers.putIfAbsent("Origin", "https://megaplay.buzz")
+                }
+                else -> {
+                    headers.putIfAbsent("Referer", "https://zokoanime.video/")
+                    headers.putIfAbsent("Origin", "https://zokoanime.video")
+                }
+            }
+        }
+        return headers
     }
 
     fun build(cookies: String, defaultUserAgent: String): MutableMap<String, String> {
