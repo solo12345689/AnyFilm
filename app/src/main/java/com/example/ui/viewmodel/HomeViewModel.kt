@@ -15,15 +15,16 @@ import com.example.data.network.MovieBoxRetrofitClient
 import com.example.data.preferences.PreferencesManager
 import com.example.data.repository.MovieRepository
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = PreferencesManager(application)
@@ -120,38 +121,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             loadDashboardContent(forceNetwork = forceNetwork)
         } else {
             loadCategoryList(currentTab, forceNetwork = forceNetwork)
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val trending = repository.getTrending(1, 20)
-                    if (trending.isNotEmpty()) _trendingMovies.value = trending
-                } catch (_: Exception) {}
-            }
         }
 
-        viewModelScope.launch {
-            val otherTabs = _activeCategories.value
-                .map { it.first }
-                .filter { it != currentTab }
-
-            otherTabs.forEach { tabId ->
-                launch(Dispatchers.IO) {
-                    try {
-                        val (catList, catSec) = coroutineScope {
-                            val listDef = async { repository.getCategoryList(tabId, 1, 50) }
-                            val secDef = async { repository.getCategorySections(tabId, 1, 50) }
-                            Pair(listDef.await(), secDef.await())
-                        }
-                        if (catList.isNotEmpty()) {
-                            categoryCache["${currentProviderKey}_$tabId"] = catList
-                        }
-                        if (catSec.isNotEmpty()) {
-                            categorySectionsCache["${currentProviderKey}_$tabId"] = catSec
-                        }
-                    } catch (_: Exception) {}
-                }
-            }
-            loadSearchSuggestions()
-        }
+        // Avoid eagerly fetching every other tab on startup. Each tab is fetched
+        // when the user opens it, which prevents a burst of duplicate requests.
+        loadSearchSuggestions()
     }
 
     fun loadAniFamGenres() {
@@ -266,83 +240,81 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadDashboardContent(@Suppress("UNUSED_PARAMETER") forceNetwork: Boolean = false) {
-        val cachedSec = repository.getCachedCategorySections(selectedCategoryTab)
-        val cachedCat = repository.getCachedCategoryList(selectedCategoryTab)
+        val tabId = selectedCategoryTab
+        val cachedSec = repository.getCachedCategorySections(tabId)
+        val cachedCat = repository.getCachedCategoryList(tabId)
         val cachedTrending = repository.getCachedTrending()
 
-        if (cachedSec.isNotEmpty() || cachedCat.isNotEmpty() || cachedTrending.isNotEmpty()) {
-            if (cachedSec.isNotEmpty()) _categorySections.value = cachedSec
-            if (cachedCat.isNotEmpty()) _categoryMovies.value = cachedCat
-            if (cachedTrending.isNotEmpty()) _trendingMovies.value = cachedTrending
-            isDashboardLoading = false
-        } else {
-            isDashboardLoading = true
-            _categorySections.value = emptyList()
-            _categoryMovies.value = emptyList()
-            _trendingMovies.value = emptyList()
+        if (cachedSec.isNotEmpty()) {
+            _categorySections.value = cachedSec
+            if (cachedCat.isEmpty()) {
+                val cachedSectionItems = cachedSec.flatMap { it.items }.distinctBy { it.id }
+                if (cachedSectionItems.isNotEmpty()) _categoryMovies.value = cachedSectionItems
+            }
         }
+        if (cachedCat.isNotEmpty()) _categoryMovies.value = cachedCat
+        if (cachedTrending.isNotEmpty()) _trendingMovies.value = cachedTrending
+
+        val hasCachedContent = cachedSec.isNotEmpty() || cachedCat.isNotEmpty() || cachedTrending.isNotEmpty()
+        isDashboardLoading = !hasCachedContent
 
         viewModelScope.launch {
             try {
-                val (trending, categories, sections) = coroutineScope {
-                    val trendingDeferred = async(Dispatchers.IO) { repository.getTrending(1, 20) }
-                    val categoriesDeferred = async(Dispatchers.IO) { repository.getCategoryList(selectedCategoryTab, 1, 50) }
-                    val sectionsDeferred = async(Dispatchers.IO) { repository.getCategorySections(selectedCategoryTab, 1, 50) }
-                    Triple(trendingDeferred.await(), categoriesDeferred.await(), sectionsDeferred.await())
+                // Fetch the home sections and MovieBox trending feed together.
+                // Other providers include their trending items in the home sections.
+                val (sections, trending) = coroutineScope {
+                    val sectionsTask = async(Dispatchers.IO) {
+                        repository.getCategorySections(tabId, 1, 30)
+                    }
+                    val trendingTask = if (!prefs.isCastle && !prefs.isAniFam && !prefs.isMxPlayer) {
+                        async(Dispatchers.IO) { repository.getTrending(1, 20) }
+                    } else null
+                    Pair(sectionsTask.await(), trendingTask?.await().orEmpty())
+                }
+                if (sections.isNotEmpty() && selectedCategoryTab == tabId) {
+                    _categorySections.value = sections
+                    categorySectionsCache["${currentProviderKey}_$tabId"] = sections
                 }
 
-                if (trending.isNotEmpty()) _trendingMovies.value = trending
-                if (categories.isNotEmpty()) {
-                    categoryCache["${currentProviderKey}_$selectedCategoryTab"] = categories
+                if (trending.isNotEmpty()) {
+                    _trendingMovies.value = trending
+                } else if (sections.isNotEmpty()) {
+                    val homeItems = sections.firstOrNull { it.items.isNotEmpty() }?.items.orEmpty()
+                    if (homeItems.isNotEmpty()) _trendingMovies.value = homeItems
+                }
+
+                val sectionItems = sections.flatMap { it.items }.distinctBy { it.id }
+                val responseList = repository.getCachedCategoryList(tabId)
+                val categories = responseList.ifEmpty {
+                    sectionItems.ifEmpty {
+                        if (cachedCat.isNotEmpty()) cachedCat
+                        else withContext(Dispatchers.IO) { repository.getCategoryList(tabId, 1, 30) }
+                    }
+                }
+                if (categories.isNotEmpty() && selectedCategoryTab == tabId) {
+                    categoryCache["${currentProviderKey}_$tabId"] = categories
                     _categoryMovies.value = categories
                 }
-                if (sections.isNotEmpty()) {
-                    categorySectionsCache["${currentProviderKey}_$selectedCategoryTab"] = sections
-                    _categorySections.value = sections
-                }
 
+                // Warm only the first few visible posters. Bulk prefetching entire
+                // rows competes with the API requests on slower mobile connections.
                 val app = getApplication<Application>()
                 val imgLoader = coil.Coil.imageLoader(app)
-                (trending.take(15) + categories.take(20)).forEach { item ->
-                    if (item.poster.isNotEmpty()) {
+                ( _trendingMovies.value.take(6) + categories.take(6)).distinctBy { it.poster }.forEach { item ->
+                    if (item.poster.isNotBlank()) {
                         val optimalUrl = com.example.util.ImageOptimizer.getOptimalUrl(item.poster, 360)
-                        val req = coil.request.ImageRequest.Builder(app)
+                        val request = coil.request.ImageRequest.Builder(app)
                             .data(optimalUrl)
                             .memoryCacheKey(optimalUrl)
                             .diskCacheKey(optimalUrl)
                             .size(width = 330, height = 480)
                             .precision(coil.size.Precision.INEXACT)
                             .build()
-                        imgLoader.enqueue(req)
+                        imgLoader.enqueue(request)
                     }
                 }
-
-                launch {
-                    delay(3000)
-                    _activeCategories.value.filter { it.first != selectedCategoryTab }.forEach { cat ->
-                        try {
-                            val catData = repository.getCategoryList(cat.first, 1, 30)
-                            categoryCache["${currentProviderKey}_${cat.first}"] = catData
-                            val secData = repository.getCategorySections(cat.first, 1, 50)
-                            if (secData.isNotEmpty()) {
-                                categorySectionsCache["${currentProviderKey}_${cat.first}"] = secData
-                                secData.take(5).flatMap { it.items.take(4) }.forEach { item ->
-                                    if (item.poster.isNotBlank()) {
-                                        val optimalUrl = com.example.util.ImageOptimizer.getOptimalUrl(item.poster, 360)
-                                        val req = coil.request.ImageRequest.Builder(app)
-                                            .data(optimalUrl)
-                                            .memoryCacheKey(optimalUrl)
-                                            .diskCacheKey(optimalUrl)
-                                            .size(width = 330, height = 480)
-                                            .precision(coil.size.Precision.INEXACT)
-                                            .build()
-                                        imgLoader.enqueue(req)
-                                    }
-                                }
-                            }
-                        } catch (_: Exception) {}
-                    }
-                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("HomeViewModel", "Failed to load dashboard content", e)
             } finally {
@@ -366,47 +338,56 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _categorySections.value = cachedSec
         }
 
-        if (cachedCat.isEmpty() && cachedSec.isEmpty()) {
-            isCategoryLoading = true
+        val hasCachedContent = cachedCat.isNotEmpty() || cachedSec.isNotEmpty()
+        isCategoryLoading = !hasCachedContent
+        if (!hasCachedContent) {
             _categoryMovies.value = emptyList()
             _categorySections.value = emptyList()
-        } else {
-            isCategoryLoading = false
         }
 
         viewModelScope.launch {
             try {
-                val (categories, sections) = coroutineScope {
-                    val catDeferred = async(Dispatchers.IO) { repository.getCategoryList(categoryId, 1, 50) }
-                    val secDeferred = async(Dispatchers.IO) { repository.getCategorySections(categoryId, 1, 50) }
-                    Pair(catDeferred.await(), secDeferred.await())
+                // One category request supplies the screen's sections and movie
+                // rows. Avoid requesting the same MovieBox list twice.
+                val sections = withContext(Dispatchers.IO) {
+                    repository.getCategorySections(categoryId, 1, 30)
                 }
-                if (categories.isNotEmpty()) {
-                    categoryCache["${currentProviderKey}_$categoryId"] = categories
-                    _categoryMovies.value = categories
-                }
-                if (sections.isNotEmpty()) {
+                if (sections.isNotEmpty() && selectedCategoryTab == categoryId) {
                     categorySectionsCache["${currentProviderKey}_$categoryId"] = sections
                     _categorySections.value = sections
                 }
-                val app = getApplication<Application>()
-                val imgLoader = coil.Coil.imageLoader(app)
-                categories.take(24).forEach { item ->
-                    launch { repository.getDetail(item.id) }
-                    if (item.poster.isNotEmpty()) {
-                        launch(Dispatchers.IO) {
-                            val optimalUrl = com.example.util.ImageOptimizer.getOptimalUrl(item.poster, 360)
-                            val request = coil.request.ImageRequest.Builder(app)
-                                .data(optimalUrl)
-                                .memoryCacheKey(optimalUrl)
-                                .diskCacheKey(optimalUrl)
-                                .size(width = 330, height = 480)
-                                .precision(coil.size.Precision.INEXACT)
-                                .build()
-                            imgLoader.enqueue(request)
-                        }
+
+                val sectionItems = sections.flatMap { it.items }.distinctBy { it.id }
+                val responseList = repository.getCachedCategoryList(categoryId)
+                val categories = responseList.ifEmpty {
+                    sectionItems.ifEmpty {
+                        withContext(Dispatchers.IO) { repository.getCategoryList(categoryId, 1, 30) }
                     }
                 }
+                if (categories.isNotEmpty() && selectedCategoryTab == categoryId) {
+                    categoryCache["${currentProviderKey}_$categoryId"] = categories
+                    _categoryMovies.value = categories
+                }
+
+                // Do not prefetch 24 detail pages for films the user may never open.
+                // The detail screen requests full metadata only when a film is selected.
+                val app = getApplication<Application>()
+                val imgLoader = coil.Coil.imageLoader(app)
+                categories.take(8).forEach { item ->
+                    if (item.poster.isNotBlank()) {
+                        val optimalUrl = com.example.util.ImageOptimizer.getOptimalUrl(item.poster, 360)
+                        val request = coil.request.ImageRequest.Builder(app)
+                            .data(optimalUrl)
+                            .memoryCacheKey(optimalUrl)
+                            .diskCacheKey(optimalUrl)
+                            .size(width = 330, height = 480)
+                            .precision(coil.size.Precision.INEXACT)
+                            .build()
+                        imgLoader.enqueue(request)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("HomeViewModel", "Failed to load category list", e)
             } finally {

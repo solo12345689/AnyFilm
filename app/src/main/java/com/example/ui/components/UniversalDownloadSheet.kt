@@ -75,7 +75,7 @@ import com.example.ui.theme.TextSecondary
 import java.util.Locale
 
 /**
- * Download configuration sheet adapted from AnyFilm_Fix's UniversalDownloadDialog.
+ * MovieHouse download configuration sheet.
  * Offers Video Quality, Audio/Language source, Subtitle languages, and (for series)
  * episode selection, using the exact values reported by the active provider.
  */

@@ -47,6 +47,18 @@ fun SettingsScreen(
     var showLoginForm by remember { mutableStateOf(false) }
     var showMxNoLoginDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val openExternalLink: (String) -> Unit = { url ->
+        try {
+            context.startActivity(
+                android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(url)
+                )
+            )
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not open this link", Toast.LENGTH_SHORT).show()
+        }
+    }
     val history by viewModel.historyList.collectAsState()
     val favorites by viewModel.favoritesList.collectAsState()
 
@@ -1030,7 +1042,7 @@ fun SettingsScreen(
                                                     fontSize = 14.sp,
                                                     fontWeight = if (isPhoneSelected) FontWeight.SemiBold else FontWeight.Normal
                                                 )
-                                                val sub = if (internalFree.isNotEmpty()) "Movies/AnyFilm ($internalFree)" else "Movies/AnyFilm"
+                                                val sub = if (internalFree.isNotEmpty()) "Movies/MovieHouse ($internalFree)" else "Movies/MovieHouse"
                                                 Text(sub, color = TextSecondary, fontSize = 11.sp)
                                             }
                                         }
@@ -1585,9 +1597,9 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Section Label: ABOUT & COMMUNITY
+                // Social links
                 Text(
-                    text = "ABOUT & COMMUNITY",
+                    text = "FOLLOW MOVIEHOUSE",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextSecondary.copy(alpha = 0.8f),
@@ -1595,175 +1607,139 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
                 )
 
-                // Group 3: Community & Updates
-                var showSettingsTelegramDialog by remember { mutableStateOf(false) }
-
-                if (showSettingsTelegramDialog) {
-                    TelegramJoinDialog(
-                        onDismiss = { showSettingsTelegramDialog = false },
-                        telegramUrl = "https://t.me/AnyFilmOfficial"
-                    )
-                }
-
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = ObsidianCard),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val socialLinks = listOf(
+                            Triple(Icons.Filled.Chat, "WhatsApp", "0187323377"),
+                            Triple(Icons.Filled.CameraAlt, "Instagram", "@maxtech_058"),
+                            Triple(Icons.Filled.MusicNote, "TikTok", "@maxtech_058")
+                        )
+                        val socialUrls = listOf(
+                            "https://wa.me/254187323377",
+                            "https://www.instagram.com/maxtech_058/",
+                            "https://www.tiktok.com/@maxtech_058"
+                        )
 
-                        // Join Telegram Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showSettingsTelegramDialog = true }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        socialLinks.forEachIndexed { index, social ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { openExternalLink(socialUrls[index]) }
+                                    .padding(horizontal = 14.dp, vertical = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Send,
-                                    contentDescription = "Telegram",
-                                    tint = Color(0xFF0EA2DE),
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .rotate(-25f)
+                                    imageVector = social.first,
+                                    contentDescription = social.second,
+                                    tint = when (index) {
+                                        0 -> Color(0xFF25D366)
+                                        1 -> Color(0xFFE1306C)
+                                        else -> Color.White
+                                    },
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Join Telegram Channel",
-                                        fontSize = 15.sp,
+                                        text = social.second,
                                         color = TextPrimary,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Get early access, requests & updates",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
+                                        text = social.third,
+                                        color = TextSecondary,
+                                        fontSize = 12.sp
                                     )
                                 }
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInNew,
+                                    contentDescription = "Open link",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
+                            if (index < socialLinks.lastIndex) {
+                                HorizontalDivider(
+                                    color = Color.White.copy(alpha = 0.06f),
+                                    thickness = 1.dp,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+                Text(
+                    text = "APP UPDATES",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary.copy(alpha = 0.8f),
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = ObsidianCard),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !viewModel.isCheckingUpdate) {
+                                viewModel.checkForUpdates(isManualCheck = true) { _, message ->
+                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
-                                tint = TextSecondary,
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = "Check for Updates",
+                                tint = CinematicRed,
                                 modifier = Modifier.size(18.dp)
                             )
-                        }
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-
-                        // Official Website Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    try {
-                                        val intent = android.content.Intent(
-                                            android.content.Intent.ACTION_VIEW,
-                                            android.net.Uri.parse("https://anyfilm.pages.dev/")
-                                        )
-                                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) { }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Language,
-                                contentDescription = "Website",
-                                tint = CinematicRed,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
                                 Text(
-                                    text = "Official Website",
-                                    color = TextPrimary,
+                                    text = "Check for Updates",
                                     fontSize = 15.sp,
+                                    color = TextPrimary,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                val appVersion = remember {
+                                    try {
+                                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.12"
+                                    } catch (_: Exception) { "4.12" }
+                                }
                                 Text(
-                                    text = "Visit anyfilm.pages.dev",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp
+                                    text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary
                                 )
                             }
+                        }
+                        if (viewModel.isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = CinematicRed,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
                             Icon(
                                 imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
+                                contentDescription = "Check",
                                 tint = TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
-                        }
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.06f),
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-
-                        // Check for Updates Row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !viewModel.isCheckingUpdate) {
-                                    viewModel.checkForUpdates(isManualCheck = true) { hasUpdate, message ->
-                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.SystemUpdate,
-                                    contentDescription = "Check for Updates",
-                                    tint = CinematicRed,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Check for Updates",
-                                        fontSize = 15.sp,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    val appVersion = remember {
-                                        try {
-                                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.8"
-                                        } catch (e: Exception) { "4.8" }
-                                    }
-                                    Text(
-                                        text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                            if (viewModel.isCheckingUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = CinematicRed,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Check",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -1782,18 +1758,17 @@ fun SettingsScreen(
                                 )
                                 providers.forEach { prov ->
                                     val isSelected = viewModel.activeProvider == prov.first
-                                    val isMovieBox = prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX
-                                    val isUnlocked = isMovieBox || viewModel.refreshPremiumUnlockStatus()
+                                    val opensSite = prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM ||
+                                        prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE
 
                                     val onSelect = {
-                                        if (isUnlocked) {
+                                        if (!isSelected) {
+                                            // Open the existing external site immediately; provider switching
+                                            // no longer waits for an ad timer or an unlock response.
+                                            if (opensSite) viewModel.launchSupportAd(context)
                                             viewModel.switchProvider(prov.first)
-                                            showProviderDialog = false
-                                        } else {
-                                            viewModel.pendingProviderSwitch = prov.first
-                                            viewModel.showSupportDialog = true
-                                            showProviderDialog = false
                                         }
+                                        showProviderDialog = false
                                     }
 
                                     Row(
@@ -1822,30 +1797,12 @@ fun SettingsScreen(
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
-                                                if (!isMovieBox && viewModel.remoteAdsEnabled) {
-                                                    if (isUnlocked) {
-                                                        Text(
-                                                            text = "Unlocked (${viewModel.getRemainingUnlockTimeFormatted()})",
-                                                            fontSize = 11.sp,
-                                                            color = Color(0xFF4CAF50),
-                                                            fontWeight = FontWeight.Medium
-                                                        )
-                                                    } else {
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.Lock,
-                                                                contentDescription = "Locked",
-                                                                tint = TextSecondary,
-                                                                modifier = Modifier.size(11.dp)
-                                                            )
-                                                            Spacer(modifier = Modifier.width(3.dp))
-                                                            Text(
-                                                                text = "12h Pass (Free)",
-                                                                fontSize = 11.sp,
-                                                                color = TextSecondary
-                                                            )
-                                                        }
-                                                    }
+                                                if (opensSite) {
+                                                    Text(
+                                                        text = "Opens the site and switches immediately",
+                                                        fontSize = 11.sp,
+                                                        color = TextSecondary
+                                                    )
                                                 }
                                             }
                                         }

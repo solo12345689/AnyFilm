@@ -12,6 +12,7 @@ import com.example.data.local.MovieDatabase
 import com.example.data.model.Episode
 import com.example.data.model.MovieSubject
 import com.example.data.model.PlayInfo
+import com.example.data.model.PlayableStreamSelector
 import com.example.data.model.ResourceDetector
 import com.example.data.model.StreamItem
 import com.example.data.model.SubtitleItem
@@ -59,48 +60,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         prefs.defaultStreamQuality = quality
     }
 
-    fun selectStreamByPreference(streamList: List<StreamItem>, preference: String): StreamItem? {
-        if (streamList.isEmpty()) return null
-        if (preference.equals("Auto", ignoreCase = true)) {
-            val autoStream = streamList.find { it.quality.equals("Auto", ignoreCase = true) }
-            if (autoStream != null) return autoStream
-            return selectHighestQualityStream(streamList)
-        }
-        if (preference.equals("Highest", ignoreCase = true)) {
-            return selectHighestQualityStream(streamList)
-        }
-        val prefDigits = preference.filter { it.isDigit() }.toIntOrNull()
-        val exact = streamList.find {
-            val qDigits = it.quality.filter { c -> c.isDigit() }.toIntOrNull()
-            qDigits == prefDigits
-        }
-        if (exact != null) return exact
-        if (prefDigits != null) {
-            val nonAutoStreams = streamList.filter { it.quality.filter { c -> c.isDigit() }.isNotEmpty() }
-            if (nonAutoStreams.isNotEmpty()) {
-                return nonAutoStreams.minByOrNull {
-                    val q = it.quality.filter { c -> c.isDigit() }.toIntOrNull() ?: 1080
-                    kotlin.math.abs(q - prefDigits)
-                }
-            }
-        }
-        return streamList.firstOrNull()
-    }
+    fun selectStreamByPreference(streamList: List<StreamItem>, preference: String): StreamItem? =
+        PlayableStreamSelector.select(streamList, preference)
 
-    fun selectHighestQualityStream(streamList: List<StreamItem>): StreamItem? {
-        if (streamList.isEmpty()) return null
-        return streamList.maxByOrNull { stream ->
-            val q = stream.quality.lowercase()
-            when {
-                q.contains("4k") || q.contains("2160") -> 2160
-                q.contains("1080") -> 1080
-                q.contains("720") -> 720
-                q.contains("480") -> 480
-                q.contains("360") -> 360
-                else -> q.filter { it.isDigit() }.toIntOrNull() ?: 0
-            }
-        } ?: streamList.firstOrNull()
-    }
+    fun selectHighestQualityStream(streamList: List<StreamItem>): StreamItem? =
+        PlayableStreamSelector.highestQuality(streamList)
 
     fun updatePlaybackProgress(
         subject: MovieSubject?,

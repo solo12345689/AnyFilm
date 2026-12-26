@@ -321,14 +321,17 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun getAllDownloadCandidateDirs(context: Context): List<File> {
         val dirs = mutableListOf<File>()
+        dirs.add(File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "MovieHouse"))
         dirs.add(File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "AnyFilm"))
         try {
             context.getExternalFilesDirs(android.os.Environment.DIRECTORY_MOVIES)?.forEach { extDir ->
                 if (extDir != null) {
+                    dirs.add(File(extDir, "MovieHouse"))
                     dirs.add(File(extDir, "AnyFilm"))
                 }
             }
         } catch (_: Throwable) {}
+        dirs.add(File(context.filesDir, "MovieHouse"))
         dirs.add(File(context.filesDir, "AnyFilm"))
         dirs.add(File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "Genga World"))
         return dirs.distinctBy { it.absolutePath }

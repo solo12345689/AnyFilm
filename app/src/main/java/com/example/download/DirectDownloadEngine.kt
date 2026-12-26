@@ -120,7 +120,7 @@ class DirectDownloadEngine(
         var storedValidator = ""
         val checkpoint = if (resume) DirectCheckpointStore.read(partFile) else null
 
-        if (resume && checkpoint != null && partFile.exists() && partFile.length() > 0L) {
+        if (resume && checkpoint != null && checkpoint.url == url && partFile.exists() && partFile.length() > 0L) {
             resumeOffset = partFile.length()
             storedValidator = DirectResumeValidator.validatorToken(
                 checkpoint.etag.takeIf { it.isNotBlank() },

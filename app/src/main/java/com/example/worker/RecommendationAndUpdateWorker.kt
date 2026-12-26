@@ -2,7 +2,6 @@ package com.example.worker
 
 import android.content.Context
 import android.os.Build
-import android.util.Base64
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -40,8 +39,8 @@ class RecommendationAndUpdateWorker(
     companion object {
         private const val TAG = "RecUpdateWorker"
         private const val LEGACY_UNIQUE_WORK_NAME = "anyfilm_periodic_notif_check"
-        private const val UNIQUE_WORK_NAME = "anyfilm_periodic_notif_check_v3"
-        private const val IMMEDIATE_WORK_NAME = "anyfilm_immediate_notif_check"
+        private const val UNIQUE_WORK_NAME = "moviehouse_periodic_notif_check_v1"
+        private const val IMMEDIATE_WORK_NAME = "moviehouse_immediate_notif_check"
         private const val REC_COOLDOWN_MS = 2L * 60 * 60 * 1000 // every 2 hours (like MovieBox pushGap)
         private const val REC_JITTER_GRACE_MS = 10L * 60 * 1000 // tolerate WorkManager early execution
 
@@ -126,62 +125,70 @@ class RecommendationAndUpdateWorker(
 
     private fun checkAndNotifyAppUpdate(prefs: PreferencesManager) {
         try {
-            val endpoints = listOf(
-                String(Base64.decode("aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L2doL3NvbG8xMjM0NTY4OS9BbnlGaWxtQG1haW4vdmVyc2lvbi5qc29u", Base64.DEFAULT), Charsets.UTF_8).trim(),
-                String(Base64.decode("aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL3NvbG8xMjM0NTY4OS9BbnlGaWxtL21haW4vdmVyc2lvbi5qc29u", Base64.DEFAULT), Charsets.UTF_8).trim()
-            )
-            val client = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
+            val request = Request.Builder()
+                .url("https://api.github.com/repos/maxido254/moviehouse-android/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "MovieHouse-Android")
                 .build()
-
-            var bodyString: String? = null
-            for (url in endpoints) {
-                try {
-                    val finalUrl = if (url.contains("jsdelivr")) "$url?t=${System.currentTimeMillis()}" else url
-                    val req = Request.Builder()
-                        .url(finalUrl)
-                        .header("User-Agent", "AnyFilmApp")
-                        .header("Cache-Control", "no-cache")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            bodyString = resp.body?.string()
-                        }
-                    }
-                    if (!bodyString.isNullOrBlank()) break
-                } catch (_: Exception) {}
+            val client = OkHttpClient.Builder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .build()
+            val response = client.newCall(request).execute()
+            val body = response.use { if (it.isSuccessful) it.body?.string() else null } ?: return
+            val release = JSONObject(body)
+            val versionName = release.optString("tag_name", "").removePrefix("v").trim()
+            val changelog = release.optString("body", "").trim()
+            val remoteVersionCode = Regex("""versionCode\s*[:=]?\s*(\d+)""")
+                .find(changelog)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val assets = release.optJSONArray("assets") ?: return
+            var downloadUrl = ""
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                if (asset.optString("name", "").equals("MovieHouse.apk", ignoreCase = true)) {
+                    downloadUrl = asset.optString("browser_download_url", "").trim()
+                    if (downloadUrl.isNotEmpty()) break
+                }
             }
+            if (versionName.isBlank() || downloadUrl.isBlank()) return
 
-            if (bodyString.isNullOrBlank()) return
-            val json = JSONObject(bodyString!!)
-            val remoteVersionName = json.optString("versionName", "").trim()
-            val remoteVersionCode = json.optInt("versionCode", 0)
-            val changelog = json.optString("changelog", "").trim()
-            val downloadUrl = json.optString("downloadUrl", "").trim()
-
-            val pInfo = applicationContext.packageManager.getPackageInfo(applicationContext.packageName, 0)
+            val packageInfo = applicationContext.packageManager
+                .getPackageInfo(applicationContext.packageName, 0)
             val currentVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                pInfo.longVersionCode.toInt()
+                packageInfo.longVersionCode.toInt()
             } else {
                 @Suppress("DEPRECATION")
-                pInfo.versionCode
+                packageInfo.versionCode
             }
-
-            if (remoteVersionCode > currentVersionCode &&
-                downloadUrl.isNotEmpty() &&
-                remoteVersionCode > prefs.lastNotifiedUpdateVersionCode
-            ) {
+            val currentVersionName = packageInfo.versionName ?: "Unknown"
+            val isNewer = remoteVersionCode > currentVersionCode ||
+                isVersionGreater(versionName, currentVersionName)
+            if (isNewer && remoteVersionCode > prefs.lastNotifiedUpdateVersionCode) {
                 AppNotificationHelper.showAppUpdateNotification(
                     context = applicationContext,
-                    versionName = remoteVersionName.ifBlank { remoteVersionCode.toString() },
-                    changelog = changelog
+                    versionName = versionName,
+                    changelog = changelog.ifBlank { "A new MovieHouse release is available." }
                 )
                 prefs.lastNotifiedUpdateVersionCode = remoteVersionCode
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Background update check failed: ${e.message}")
+            Log.w(TAG, "MovieHouse GitHub release check failed: ${e.message}")
         }
+    }
+
+    private fun isVersionGreater(remote: String, local: String): Boolean {
+        if (remote.isEmpty() || local.isEmpty()) return false
+        val rParts = remote.split(".").mapNotNull { it.filter { char -> char.isDigit() }.toIntOrNull() }
+        val lParts = local.split(".").mapNotNull { it.filter { char -> char.isDigit() }.toIntOrNull() }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val rVal = rParts.getOrElse(i) { 0 }
+            val lVal = lParts.getOrElse(i) { 0 }
+            if (rVal > lVal) return true
+            if (rVal < lVal) return false
+        }
+        return false
     }
 
     private suspend fun checkAndNotifyNewRelease(prefs: PreferencesManager) {

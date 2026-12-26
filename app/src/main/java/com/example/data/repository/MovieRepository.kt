@@ -530,10 +530,17 @@ class MovieRepository(
             try {
                 val response = retryWithBackoff { api.getList(GetListRequest(categoryId, page, pageSize)) }
                 val sections = response.data?.sections ?: emptyList()
+                val movies = response.data?.let { data ->
+                    if (data.list.isNotEmpty()) data.list else data.items
+                } ?: emptyList()
                 if ((response.code == 200 || response.code == 0) && sections.isNotEmpty()) {
                     if (page == 1) {
                         memorySectionsCache[cacheKey] = sections
                         saveSectionsToDisk(cacheKey, sections)
+                        if (movies.isNotEmpty()) {
+                            memoryCategoryCache[cacheKey] = movies
+                            saveMoviesToDisk(cacheKey, movies)
+                        }
                     }
                     sections
                 } else {
