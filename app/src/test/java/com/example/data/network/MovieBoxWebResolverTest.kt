@@ -134,6 +134,7 @@ class MovieBoxWebResolverTest {
         assertTrue(playPath.contains("&se=2&ep=5&"))
         assertTrue(playPath.contains("detailPath=demo-show-AbC_9"))
         assertTrue(playPath.contains("streamSignType=1"))
+        assertFalse(playPath.contains("host="))
 
         val captionPath = MovieBoxWebContract.buildCaptionPath("123", "987654")
         assertEquals("/wefeed-h5api-bff/subject/caption?subjectId=123&id=987654", captionPath)
