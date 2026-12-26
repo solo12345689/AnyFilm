@@ -78,7 +78,7 @@ object DownloadHeaders {
         // Only split on the next recognised header name. Splitting on every semicolon
         // corrupts browser User-Agent values such as "Windows NT 10.0; Win64; x64".
         val headerPattern = Regex(
-            """(?:^|;\\s*)(User-Agent|Referer|Origin|Cookie)\\s*=""",
+            """(?:^|;\s*)(User-Agent|Referer|Origin|Cookie)\s*=""",
             RegexOption.IGNORE_CASE
         )
         val matches = headerPattern.findAll(cookies).toList()
