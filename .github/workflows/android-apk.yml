@@ -4,9 +4,12 @@ on:
   push:
     branches:
       - moviehouse-branding
+      - moviehouse-playback-fix
+      - main
   pull_request:
     branches:
       - moviehouse-branding
+      - main
   workflow_dispatch:
 
 permissions:
