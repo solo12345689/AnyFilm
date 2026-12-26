@@ -79,4 +79,18 @@ class DownloadHeadersTest {
         )
         assertEquals(DownloadHeaders.CASTLE_UA, headers["User-Agent"])
     }
+
+    @Test
+    fun providerUserAgentKeepsEmbeddedSemicolons() {
+        val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        val headers = DownloadHeaders.buildForStream(
+            url = "https://shiora.example/movie/index.m3u8",
+            cookies = "User-Agent=$userAgent; Referer=https://megaplay.buzz/; Origin=https://megaplay.buzz",
+            isAniFam = true
+        )
+        assertEquals(userAgent, headers["User-Agent"])
+        assertEquals("https://megaplay.buzz/", headers["Referer"])
+        assertEquals("https://megaplay.buzz", headers["Origin"])
+        assertFalse(headers.containsKey("Cookie"))
+    }
 }
