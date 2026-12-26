@@ -104,27 +104,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     fun setParallelDownloads(value: Int) = downloadsViewModel.setParallelDownloads(value)
     fun setConcurrentConnections(value: Int) = downloadsViewModel.setConcurrentConnections(value)
 
-    // 12-Hour Premium Provider Unlock Delegations
-    val remoteAdsEnabled: Boolean get() = settingsViewModel.remoteAdsEnabled
-    val isPremiumUnlocked: Boolean get() = settingsViewModel.isPremiumUnlocked
-
-    var lastSupportAdClickTime: Long
-        get() = settingsViewModel.lastSupportAdClickTime
-        set(value) { settingsViewModel.lastSupportAdClickTime = value }
-
-    var showSupportDialog: Boolean
-        get() = settingsViewModel.showSupportDialog
-        set(value) { settingsViewModel.showSupportDialog = value }
-
-    var pendingProviderSwitch: String?
-        get() = settingsViewModel.pendingProviderSwitch
-        set(value) { settingsViewModel.pendingProviderSwitch = value }
-
-    fun refreshPremiumUnlockStatus(): Boolean = settingsViewModel.refreshPremiumUnlockStatus()
-    private fun fetchRemoteAdConfig() = settingsViewModel.fetchRemoteAdConfig()
-    fun getRemainingUnlockTimeFormatted(): String = settingsViewModel.getRemainingUnlockTimeFormatted()
     fun launchSupportAd(context: android.content.Context) = settingsViewModel.launchSupportAd(context)
-    fun verifySupportAd(requiredSeconds: Int = 13): Pair<Boolean, Long> = settingsViewModel.verifySupportAd(requiredSeconds)
 
     fun setDefaultStreamQualityPref(quality: String) = playerViewModel.setDefaultStreamQualityPref(quality)
     fun setDefaultDownloadQualityPref(quality: String) = downloadsViewModel.setDefaultDownloadQualityPref(quality)
@@ -553,7 +533,6 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         refreshWatchlist()
         scanDownloadedFiles()
         checkForUpdates(isManualCheck = false)
-        fetchRemoteAdConfig()
         scheduleBackgroundNotifications()
     }
 
