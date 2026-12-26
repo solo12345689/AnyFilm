@@ -36,6 +36,26 @@ object DownloadHeaders {
     }
 
     /**
+     * Classify only the current AnyFilm provider URL. Explicit file extensions take
+     * precedence so an AniFam/Castle MP4 is not mistakenly sent to the HLS parser.
+     */
+    fun isHlsStream(
+        url: String,
+        isAniFam: Boolean = false,
+        isCastle: Boolean = false
+    ): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase(java.util.Locale.ROOT)
+        val directFileExtensions = listOf(".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm")
+        if (directFileExtensions.any(path::endsWith)) return false
+        return path.endsWith(".m3u8") ||
+            path.contains("index_preview") ||
+            isAniFam ||
+            isCastle ||
+            isAniFamUrl(url) ||
+            isCastleUrl(url)
+    }
+
+    /**
      * Produces the same header map for Media3 playback, direct MP4 downloads and HLS
      * playlist/segment requests. Explicit media_headers returned by the provider take
      * precedence over defaults.
