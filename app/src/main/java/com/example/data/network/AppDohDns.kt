@@ -188,14 +188,14 @@ object AppDohDns : Dns {
         return try {
             doh.lookup(hostname)
         } catch (e: Exception) {
+            // A second identical DoH lookup only repeats the same network delay.
+            // Preserve authoritative NXDOMAIN responses, but immediately fall
+            // back to Android's configured DNS for transient DoH/network failures.
             if (e is UnknownHostException && e.message?.contains("NXDOMAIN", ignoreCase = true) == true) {
                 throw e
             }
-            try {
-                doh.lookup(hostname)
-            } catch (_: Exception) {
-                Dns.SYSTEM.lookup(hostname)
-            }
+            Log.w(TAG, "DoH lookup failed for $trimmed; falling back to system DNS", e)
+            Dns.SYSTEM.lookup(hostname)
         }
     }
 
