@@ -48,4 +48,18 @@ class PlayableStreamSelectorTest {
         assertEquals("720p", PlayableStreamSelector.select(streams, "Auto")?.quality)
         assertTrue(PlayableStreamSelector.isPlayableUrl("https://video.example.test/movie-720.m3u8"))
     }
+
+    @Test
+    fun `real macdn CDN URLs are not rejected by hostname alone`() {
+        assertTrue(
+            PlayableStreamSelector.isPlayableUrl(
+                "https://macdn.aoneroom.com/other/2026/09/05/movie-stream.m3u8"
+            )
+        )
+        assertFalse(
+            PlayableStreamSelector.isPlayableUrl(
+                "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4"
+            )
+        )
+    }
 }
