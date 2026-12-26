@@ -59,12 +59,12 @@ object DownloadHeaders {
             when {
                 url.contains("anipixcdn", ignoreCase = true) -> Unit
                 MEGAPLAY_REFERER_HOSTS.any { url.contains(it, ignoreCase = true) } -> {
-                    headers.putIfAbsent("Referer", "https://megaplay.buzz/")
-                    headers.putIfAbsent("Origin", "https://megaplay.buzz")
+                    if (!headers.containsKey("Referer")) headers["Referer"] = "https://megaplay.buzz/"
+                    if (!headers.containsKey("Origin")) headers["Origin"] = "https://megaplay.buzz"
                 }
                 else -> {
-                    headers.putIfAbsent("Referer", "https://zokoanime.video/")
-                    headers.putIfAbsent("Origin", "https://zokoanime.video")
+                    if (!headers.containsKey("Referer")) headers["Referer"] = "https://zokoanime.video/"
+                    if (!headers.containsKey("Origin")) headers["Origin"] = "https://zokoanime.video"
                 }
             }
         }
