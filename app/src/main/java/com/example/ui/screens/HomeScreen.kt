@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -130,7 +131,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                 .fillMaxSize()
                 .background(ObsidianDark)
         ) {
-            item {
+            stickyHeader {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
