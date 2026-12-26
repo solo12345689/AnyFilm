@@ -974,9 +974,35 @@ class MovieRepository(
             }
         } else {
             try {
-                val rawInfo = api.playInfo(subjectId, season, episode, quality, resourceId)
-                rawInfo.copy(subTitleList = deduplicateSubtitles(rawInfo.subTitleList))
+                // MovieBox may return no usable source for a selected resource ID.
+                // Retry the same title/episode once with the provider's default resource
+                // before reporting that the item has no playable video.
+                val primary = runCatching {
+                    api.playInfo(subjectId, season, episode, quality, resourceId)
+                }.getOrNull()
+                val primaryHasPlayableUrl = primary?.streamList
+                    ?.any { PlayableStreamSelector.isPlayableUrl(it.url) } == true
+
+                val resolvedInfo = if (resourceId.isNullOrBlank() || primaryHasPlayableUrl) {
+                    primary
+                } else {
+                    val fallback = runCatching {
+                        api.playInfo(subjectId, season, episode, quality, null)
+                    }.getOrNull()
+                    if (fallback?.streamList?.any { PlayableStreamSelector.isPlayableUrl(it.url) } == true) {
+                        android.util.Log.i(
+                            "MovieRepository",
+                            "MovieBox playback used its default resource after the selected resource returned no playable URL"
+                        )
+                        fallback
+                    } else {
+                        primary
+                    }
+                } ?: return@withContext PlayInfo(emptyList(), emptyList())
+
+                resolvedInfo.copy(subTitleList = deduplicateSubtitles(resolvedInfo.subTitleList))
             } catch (e: Exception) {
+                android.util.Log.e("MovieRepository", "MovieBox play-info request failed", e)
                 PlayInfo(emptyList(), emptyList())
             }
         }
