@@ -65,7 +65,7 @@ jobs:
       - name: Upload MovieHouse APK
         uses: actions/upload-artifact@v4
         with:
-          name: MovieHouse-debug-APK
+          name: MovieHouse-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -82,7 +82,7 @@ jobs:
       - name: Download APK
         uses: actions/download-artifact@v4
         with:
-          name: MovieHouse-debug-APK
+          name: MovieHouse-APK
           path: apk
 
       - name: Create GitHub release
@@ -91,11 +91,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: moviehouse-build-${{ github.run_number }}
         run: |
-          mv apk/*.apk MovieHouse-debug.apk
+          mv apk/*.apk MovieHouse.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" MovieHouse-debug.apk --clobber
+            gh release upload "$TAG" MovieHouse.apk --clobber
           else
-            gh release create "$TAG" MovieHouse-debug.apk \
+            gh release create "$TAG" MovieHouse.apk \
               --target "$GITHUB_SHA" \
               --title "MovieHouse build ${{ github.run_number }}" \
               --notes "Debug-signed test build of commit $GITHUB_SHA. Uninstall any earlier build before installing, as signing keys differ between runs." \
