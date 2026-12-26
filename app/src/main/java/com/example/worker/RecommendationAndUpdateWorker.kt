@@ -146,7 +146,7 @@ class RecommendationAndUpdateWorker(
             var downloadUrl = ""
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
-                if (asset.optString("name", "").endsWith(".apk", ignoreCase = true)) {
+                if (asset.optString("name", "").equals("MovieHouse.apk", ignoreCase = true)) {
                     downloadUrl = asset.optString("browser_download_url", "").trim()
                     if (downloadUrl.isNotEmpty()) break
                 }
