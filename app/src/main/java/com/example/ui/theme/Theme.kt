@@ -1,50 +1,35 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
+private val MovieHouseColorScheme = darkColorScheme(
     primary = CinematicRed,
     onPrimary = Color.White,
-    secondary = ObsidianCard,
-    onSecondary = TextPrimary,
+    secondary = CrimsonRed,
+    onSecondary = Color.White,
     background = ObsidianDark,
     onBackground = TextPrimary,
     surface = ObsidianCard,
     onSurface = TextPrimary,
     tertiary = AccentAmber,
-    surfaceVariant = Color(0xFF1F2235),
-    onSurfaceVariant = TextSecondary
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary = CinematicRed,
-    onPrimary = Color.White,
-    secondary = ObsidianCard,
-    onSecondary = TextPrimary,
-    background = ObsidianDark,
-    onBackground = TextPrimary,
-    surface = ObsidianCard,
-    onSurface = TextPrimary,
-    tertiary = AccentAmber,
-    surfaceVariant = Color(0xFF1F2235),
-    onSurfaceVariant = TextSecondary
+    onTertiary = ObsidianDark,
+    surfaceVariant = Color(0xFF241D35),
+    onSurfaceVariant = TextSecondary,
+    outline = Color(0xFF514467)
 )
 
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false, // Disable dynamic colors to enforce our cinematic brand styling
+    darkTheme: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-
+    // MovieHouse keeps one deliberate dark cinematic palette on every device.
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = MovieHouseColorScheme,
         typography = Typography,
         content = content
     )
