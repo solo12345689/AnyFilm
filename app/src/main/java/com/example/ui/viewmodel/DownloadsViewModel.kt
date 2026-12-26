@@ -1052,7 +1052,12 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 streamUrl.contains("laggedduringcutscene", ignoreCase = true) ||
                 streamUrl.contains("anipixcdn", ignoreCase = true)
 
-        if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
+        val useHlsDownloader = com.example.download.DownloadHeaders.isHlsStream(
+            url = streamUrl,
+            isAniFam = isAniFamStream,
+            isCastle = prefs.isCastle
+        )
+        if (useHlsDownloader) {
             startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality = targetQuality)
         } else {
             startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam)
