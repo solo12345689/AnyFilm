@@ -102,6 +102,41 @@ class DirectDownloadEngineTest {
     }
 
     @Test
+    fun `resume with checkpoint from another URL starts a clean download`() {
+        val replacementUrl = "https://cdn.example.com/another-movie.mp4"
+        val replacementBody = body(24, 0x2A)
+        val fetcher = FakeFetcher(
+            replacementUrl to FakeRoute.once(resp200(replacementBody, etag = "\"new\""))
+        )
+        val part = partFile()
+        part.writeBytes(body(10, 0x01))
+        DirectCheckpointStore.write(
+            part,
+            etag = "\"old\"",
+            lastModified = "",
+            downloadedBytes = 10L,
+            url = url
+        )
+        val engine = DirectDownloadEngine(fetcher, sleeper = { })
+
+        val result = engine.download(
+            url = replacementUrl,
+            headers = emptyMap(),
+            partFile = part,
+            resume = true,
+            isCancelled = { false },
+            isPaused = { false },
+            onProgress = { }
+        )
+
+        val completed = assertCompleted(result)
+        assertEquals(replacementBody.size.toLong(), completed.downloadedBytes)
+        assertArrayEquals(replacementBody, part.readBytes())
+        assertEquals(1, fetcher.totalRequests)
+        assertNull("a different URL must not receive a stale Range request", fetcher.lastRangeHeader)
+    }
+
+    @Test
     fun `resume with matching 206 appends at offset`() {
         // Bytes 10..29 of a 30-byte resource (the part file already holds 0..9).
         val fetcher = FakeFetcher(
