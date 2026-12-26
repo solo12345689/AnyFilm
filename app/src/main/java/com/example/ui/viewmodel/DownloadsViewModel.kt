@@ -1431,8 +1431,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
 
-                // 3. Resolve every segment to an absolute URL (base query forwarding kept).
-                val segments = HlsPlaylistParser.parseSegments(mediaContent).map { resolveSegmentUri(mediaUrl, it) }
+                // 3. Resolve the initialization fragment first (fMP4 playlists), then
+                // every media segment. Without EXT-X-MAP the concatenated MP4 is incomplete.
+                val initializationSegment = HlsPlaylistParser.parseInitializationSegment(mediaContent)
+                val segments = buildList {
+                    initializationSegment?.let { add(resolveSegmentUri(mediaUrl, it)) }
+                    addAll(HlsPlaylistParser.parseSegments(mediaContent).map { resolveSegmentUri(mediaUrl, it) })
+                }
                 if (segments.isEmpty()) throw java.io.IOException("No video segments found in stream")
 
                 // 4. Transfer via the checkpointed engine. Never deletes the part file on entry.
