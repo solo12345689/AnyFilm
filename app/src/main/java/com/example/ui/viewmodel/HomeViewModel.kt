@@ -17,13 +17,12 @@ import com.example.data.repository.MovieRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = PreferencesManager(application)
@@ -244,7 +243,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val cachedCat = repository.getCachedCategoryList(tabId)
         val cachedTrending = repository.getCachedTrending()
 
-        if (cachedSec.isNotEmpty()) _categorySections.value = cachedSec
+        if (cachedSec.isNotEmpty()) {
+            _categorySections.value = cachedSec
+            if (cachedCat.isEmpty()) {
+                val cachedSectionItems = cachedSec.flatMap { it.items }.distinctBy { it.id }
+                if (cachedSectionItems.isNotEmpty()) _categoryMovies.value = cachedSectionItems
+            }
+        }
         if (cachedCat.isNotEmpty()) _categoryMovies.value = cachedCat
         if (cachedTrending.isNotEmpty()) _trendingMovies.value = cachedTrending
 
