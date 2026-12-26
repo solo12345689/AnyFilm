@@ -37,6 +37,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The action's default list includes the removed "tools" package.
+          packages: platform-tools
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -66,3 +69,35 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish APK release
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/moviehouse-branding'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: MovieHouse-debug-APK
+          path: apk
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: moviehouse-build-${{ github.run_number }}
+        run: |
+          mv apk/*.apk MovieHouse-debug.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" MovieHouse-debug.apk --clobber
+          else
+            gh release create "$TAG" MovieHouse-debug.apk \
+              --target "$GITHUB_SHA" \
+              --title "MovieHouse build ${{ github.run_number }}" \
+              --notes "Debug-signed test build of commit $GITHUB_SHA. Uninstall any earlier build before installing, as signing keys differ between runs." \
+              --latest
+          fi
