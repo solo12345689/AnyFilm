@@ -977,15 +977,20 @@ class MovieRepository(
                 // MovieBox may return no usable source for a selected resource ID.
                 // Retry the same title/episode once with the provider's default resource
                 // before reporting that the item has no playable video.
-                val primary = runCatching {
+                val primary = try {
                     api.playInfo(subjectId, season, episode, quality, resourceId)
-                }.getOrNull()
-                val primaryHasPlayableUrl = primary?.streamList
-                    ?.any { PlayableStreamSelector.isPlayableUrl(it.url) } == true
+                } catch (e: Exception) {
+                    android.util.Log.e("MovieRepository", "MovieBox play-info request failed", e)
+                    return@withContext PlayInfo(emptyList(), emptyList())
+                }
+                val primaryHasPlayableUrl = primary.streamList
+                    .any { PlayableStreamSelector.isPlayableUrl(it.url) }
 
                 val resolvedInfo = if (resourceId.isNullOrBlank() || primaryHasPlayableUrl) {
                     primary
                 } else {
+                    // Only do this second call after a completed but empty/placeholder response.
+                    // Do not double the wait when the first request timed out or lost connectivity.
                     val fallback = runCatching {
                         api.playInfo(subjectId, season, episode, quality, null)
                     }.getOrNull()
@@ -998,7 +1003,7 @@ class MovieRepository(
                     } else {
                         primary
                     }
-                } ?: return@withContext PlayInfo(emptyList(), emptyList())
+                }
 
                 resolvedInfo.copy(subTitleList = deduplicateSubtitles(resolvedInfo.subTitleList))
             } catch (e: Exception) {
