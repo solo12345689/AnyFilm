@@ -829,14 +829,39 @@ class MovieRepository(
         } else if (isMxPlayerSubject(subjectId)) {
             MxPlayerNetworkClient.getPlayInfo(subjectId, episode, season)
         } else if (isCastleSubject(subjectId)) {
-            CastleNetworkClient.getPlayInfo(subjectId, episode, season, resourceId)
+            val primary = CastleNetworkClient.getPlayInfo(subjectId, episode, season, resourceId)
+            val hasPlayableSource = primary.streamList.any {
+                PlayableStreamSelector.isPlayableUrl(it.url)
+            }
+            if (resourceId.isNullOrBlank() || hasPlayableSource) {
+                primary
+            } else {
+                // Retry only against Castle's own default language/server selection.
+                val fallback = CastleNetworkClient.getPlayInfo(subjectId, episode, season, null)
+                if (fallback.streamList.any { PlayableStreamSelector.isPlayableUrl(it.url) }) {
+                    android.util.Log.i(
+                        "MovieRepository",
+                        "Castle playback used its default resource after the selected resource returned no playable URL"
+                    )
+                    fallback
+                } else {
+                    primary
+                }
+            }
         } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext PlayInfo()
             val epId = aniFamEpisodeMap["${numId}_${episode}"]
                 ?: try {
                     val epResponse = aniFamApi.getEpisodes(numId)
                     val found = epResponse.data.find { it.episodeNumber == episode }
-                    found?.id
+                        // AniFam movie detail uses play-info episode 0, while its API can
+                        // expose the movie media item as the first episode numbered 1.
+                        ?: epResponse.data.firstOrNull().takeIf { episode == 0 }
+                    found?.let { item ->
+                        aniFamEpisodeMap["${numId}_${episode}"] = item.id
+                        aniFamEpisodeItemMap[item.id] = item
+                        item.id
+                    }
                 } catch (e: Exception) { null }
 
             if (epId == null) return@withContext PlayInfo()
