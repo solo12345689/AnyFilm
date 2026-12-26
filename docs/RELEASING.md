@@ -36,4 +36,4 @@ Never replace or lose the signing keystore. A different signing key prevents And
 
 ## First signed installation
 
-The app currently retains the inherited Android application ID `com.anyfilm.app` to avoid silently changing its package identity. If the app already installed on a device was signed with a different certificate, Android will reject an in-place update. Back up anything important before uninstalling the older installation and installing the first MovieHouse-signed build.
+The app keeps its existing Android application ID to preserve package identity and installed-app compatibility. If the app already installed on a device was signed with a different certificate, Android will reject an in-place update. Back up anything important before uninstalling the older installation and installing the first MovieHouse-signed build.
