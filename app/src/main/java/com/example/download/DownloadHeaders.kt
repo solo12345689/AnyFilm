@@ -73,22 +73,44 @@ object DownloadHeaders {
 
     fun build(cookies: String, defaultUserAgent: String): MutableMap<String, String> {
         val headers = linkedMapOf("User-Agent" to defaultUserAgent)
-        if (cookies.isNotBlank()) {
-            val extraCookies = mutableListOf<String>()
-            cookies.split(";").forEach { rawPair ->
-                val pair = rawPair.trim()
-                if (pair.isNotEmpty()) {
-                    val lower = pair.lowercase()
-                    when {
-                        lower.startsWith("user-agent=") -> headers["User-Agent"] = pair.substringAfter("=").trim()
-                        lower.startsWith("referer=") -> headers["Referer"] = pair.substringAfter("=").trim()
-                        lower.startsWith("origin=") -> headers["Origin"] = pair.substringAfter("=").trim()
-                        else -> extraCookies.add(pair)
-                    }
-                }
-            }
-            if (extraCookies.isNotEmpty()) headers["Cookie"] = extraCookies.joinToString("; ")
+        if (cookies.isBlank()) return headers
+
+        // Only split on the next recognised header name. Splitting on every semicolon
+        // corrupts browser User-Agent values such as "Windows NT 10.0; Win64; x64".
+        val headerPattern = Regex(
+            """(?:^|;\\s*)(User-Agent|Referer|Origin|Cookie)\\s*=""",
+            RegexOption.IGNORE_CASE
+        )
+        val matches = headerPattern.findAll(cookies).toList()
+        if (matches.isEmpty()) {
+            headers["Cookie"] = cookies.trim()
+            return headers
         }
+
+        val cookieParts = mutableListOf<String>()
+        val prefix = cookies.substring(0, matches.first().range.first).trim().trim(';').trim()
+        if (prefix.isNotEmpty()) cookieParts.addAll(prefix.split(";").map { it.trim() }.filter { it.isNotEmpty() })
+
+        matches.forEachIndexed { index, match ->
+            val valueStart = match.range.last + 1
+            val valueEnd = matches.getOrNull(index + 1)?.range?.first ?: cookies.length
+            val rawValue = cookies.substring(valueStart, valueEnd).trim().trimEnd(';').trim()
+            when (match.groupValues[1].lowercase(java.util.Locale.ROOT)) {
+                "user-agent" -> if (rawValue.isNotEmpty()) headers["User-Agent"] = rawValue
+                "referer" -> {
+                    val parts = rawValue.split(";")
+                    if (parts.firstOrNull().orEmpty().isNotBlank()) headers["Referer"] = parts.first().trim()
+                    cookieParts.addAll(parts.drop(1).map { it.trim() }.filter { it.contains("=") })
+                }
+                "origin" -> {
+                    val parts = rawValue.split(";")
+                    if (parts.firstOrNull().orEmpty().isNotBlank()) headers["Origin"] = parts.first().trim()
+                    cookieParts.addAll(parts.drop(1).map { it.trim() }.filter { it.contains("=") })
+                }
+                "cookie" -> cookieParts.addAll(rawValue.split(";").map { it.trim() }.filter { it.isNotEmpty() })
+            }
+        }
+        if (cookieParts.isNotEmpty()) headers["Cookie"] = cookieParts.joinToString("; ")
         return headers
     }
 }
