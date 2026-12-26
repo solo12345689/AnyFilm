@@ -91,12 +91,18 @@ class PreferencesManager(context: Context) {
         }
     }
 
+    // MovieHouse now has one catalogue source. Force old saved selections to MovieBox.
     var activeProvider: String
         get() {
-            val saved = prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX) ?: PROVIDER_MOVIEBOX
-            return if (saved == PROVIDER_MXPLAYER) PROVIDER_MOVIEBOX else saved
+            val saved = prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX)
+            if (saved != PROVIDER_MOVIEBOX) {
+                prefs.edit().putString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX).apply()
+            }
+            return PROVIDER_MOVIEBOX
         }
-        set(value) = prefs.edit().putString(KEY_ACTIVE_PROVIDER, value).apply()
+        set(value) {
+            prefs.edit().putString(KEY_ACTIVE_PROVIDER, PROVIDER_MOVIEBOX).apply()
+        }
 
     val isAniFam: Boolean
         get() = activeProvider == PROVIDER_ANIFAM

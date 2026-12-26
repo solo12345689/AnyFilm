@@ -808,20 +808,10 @@ fun MainContent(viewModel: MovieViewModel) {
         }
     }
 
-    LaunchedEffect(viewModel.isMusic) {
-        if (viewModel.isMusic && activeTab == "settings") {
-            activeTab = "home"
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
-        val showMusicShell = viewModel.isMusic && activeTab != "settings" && !isForceUpdateActive
-        if (viewModel.isMusic && activeTab == "settings") {
-            BackHandler { activeTab = "home" }
-        }
         Scaffold(
             bottomBar = {
-                if (!showMusicShell && viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying) {
+                if (viewModel.playInfo == null && viewModel.playingDownloadedFile == null) {
                     NavigationBar(
                         containerColor = ObsidianDark,
                         tonalElevation = 8.dp
@@ -854,20 +844,6 @@ fun MainContent(viewModel: MovieViewModel) {
                                     unselectedTextColor = TextSecondary
                                 ),
                                 modifier = Modifier.testTag("nav_search")
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == "livetv",
-                                onClick = { activeTab = "livetv" },
-                                icon = { Icon(if (activeTab == "livetv") Icons.Filled.LiveTv else Icons.Outlined.LiveTv, contentDescription = "Live TV") },
-                                label = { Text("Live TV", fontSize = 11.sp) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = CinematicRed,
-                                    selectedTextColor = CinematicRed,
-                                    indicatorColor = ObsidianCard,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                ),
-                                modifier = Modifier.testTag("nav_livetv")
                             )
                         }
 
@@ -909,25 +885,18 @@ fun MainContent(viewModel: MovieViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(if (viewModel.isLiveTvPlaying || showMusicShell) PaddingValues(0.dp) else innerPadding)
+                    .padding(innerPadding)
             ) {
-                if (showMusicShell) {
-                    com.example.ui.music.MusicRootShell(
-                        movieViewModel = viewModel,
-                        onOpenSettings = { activeTab = "settings" }
-                    )
-                } else {
                 when (activeTab) {
                     "home" -> HomeScreen(viewModel)
                     "search" -> SearchScreen(viewModel)
-                    "livetv" -> LiveTvScreen(viewModel)
                     "watchlist" -> WatchlistScreen(
                         viewModel,
                         onBack = { activeTab = "settings" }
                     )
                     "download" -> DownloadScreen(viewModel)
                     "settings" -> SettingsScreen(
-                        viewModel, 
+                        viewModel,
                         onNavigateToHistory = { activeTab = "history" },
                         onNavigateToWatchlist = { activeTab = "watchlist" },
                         onNavigateToManageCategories = { activeTab = "manage_categories" }
@@ -940,7 +909,6 @@ fun MainContent(viewModel: MovieViewModel) {
                         viewModel,
                         onBack = { activeTab = "settings" }
                     )
-                }
                 }
             }
         }

@@ -582,7 +582,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanDownloadedFiles() = downloadsViewModel.scanDownloadedFiles()
     fun switchProvider(provider: String) {
-        if (activeProvider == provider) return
+        // MovieBox is the sole catalogue source in MovieHouse.
+        if (provider != PreferencesManager.PROVIDER_MOVIEBOX || activeProvider == PreferencesManager.PROVIDER_MOVIEBOX) return
         val oldProvider = activeProvider
         providerSelectedTab[oldProvider] = selectedCategoryTab
         prefs.activeProvider = provider
