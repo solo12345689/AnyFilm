@@ -482,14 +482,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
-                10000,   // minBufferMs (10s minimum buffer)
-                30000,   // maxBufferMs (30s max buffer)
-                500,     // bufferForPlaybackMs (fast 0.5s start)
-                2500     // bufferForPlaybackAfterRebufferMs (2.5s smooth recovery)
+                4000,   // minBufferMs: avoid waiting for a large prebuffer on slower networks
+                20000,  // maxBufferMs: cap buffered data
+                250,    // bufferForPlaybackMs: start as soon as a small playable buffer exists
+                1200    // bufferForPlaybackAfterRebufferMs: recover without a long wait
             )
-            .setTargetBufferBytes(targetBufferBytes) // Hard cap so 1080p streams never OOM
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(10000, false) // Keep 10s of video only (no retained keyframes)
+            .setTargetBufferBytes(targetBufferBytes) // Keep a hard memory cap
+            .setPrioritizeTimeOverSizeThresholds(true) // Prioritize startup time over filling the byte target
+            .setBackBuffer(5000, false) // Smaller back buffer reduces memory pressure
             .build()
 
         ExoPlayer.Builder(context)
@@ -545,6 +545,14 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             try { previewPlayer.release() } catch (_: Throwable) {}
         }
     }
+
+    // Keep the preview player idle during initial playback. It is prepared only
+    // when the user first scrubs, avoiding a second stream request at startup.
+    var previewMediaSourceFactory by remember {
+        mutableStateOf<androidx.media3.exoplayer.source.MediaSource.Factory?>(null)
+    }
+    var previewMediaItem by remember { mutableStateOf<MediaItem?>(null) }
+    var previewPreparedKey by remember { mutableStateOf("") }
 
     var currentProgressMs by remember { mutableStateOf(viewModel.playbackProgressMs) }
     var durationMs by remember { mutableStateOf(viewModel.mediaDurationMs) }
@@ -762,7 +770,13 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 effectiveDataSourceFactory,
                 androidx.media3.extractor.DefaultExtractorsFactory()
             )
-            val mediaSource = mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
+            val mediaItem = mediaItemBuilder.build()
+            val mediaSource = mediaSourceFactory.createMediaSource(mediaItem)
+
+            // Retain the same authenticated, cache-backed source for on-demand seek previews.
+            previewMediaSourceFactory = mediaSourceFactory
+            previewMediaItem = mediaItem
+            previewPreparedKey = ""
 
             val currentEpisode = viewModel.currentEpisode
             val episodes = viewModel.episodesList
@@ -796,14 +810,6 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 exoPlayer.play()
             }
 
-            // Prepare read-only preview player for live scrubbing
-            try {
-                val previewMediaSource = mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
-                previewPlayer.setMediaSource(previewMediaSource)
-                previewPlayer.prepare()
-            } catch (e: Throwable) {
-                android.util.Log.e("PlayerScreen", "Failed to prepare preview player", e)
-            }
         }
     }
 
@@ -862,6 +868,31 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 ).cache()
             } catch (_: kotlinx.coroutines.CancellationException) {
             } catch (_: Throwable) {}
+        }
+    }
+
+    // Prepare the seek-preview player only after the user starts scrubbing.
+    // This prevents it competing with the main player during startup.
+    LaunchedEffect(
+        isSeeking,
+        streamUrl,
+        viewModel.currentEpisode?.episodeId,
+        previewMediaSourceFactory,
+        previewMediaItem
+    ) {
+        if (!isSeeking || streamUrl.isEmpty()) return@LaunchedEffect
+        val factory = previewMediaSourceFactory ?: return@LaunchedEffect
+        val item = previewMediaItem ?: return@LaunchedEffect
+        val previewKey = "${viewModel.currentEpisode?.episodeId.orEmpty()}|$streamUrl"
+        if (previewPreparedKey == previewKey) return@LaunchedEffect
+
+        try {
+            previewPlayer.setMediaSource(factory.createMediaSource(item))
+            previewPlayer.prepare()
+            previewPlayer.seekTo(seekPositionMs)
+            previewPreparedKey = previewKey
+        } catch (e: Throwable) {
+            android.util.Log.e("PlayerScreen", "Failed to prepare seek preview", e)
         }
     }
 
