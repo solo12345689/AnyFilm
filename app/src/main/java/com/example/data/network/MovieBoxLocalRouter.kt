@@ -2267,7 +2267,7 @@ class MovieBoxLocalRouter(private val context: Context) {
 
                             val bestCookie = bestStream["signCookie"]?.toString() ?: ""
 
-                            var isDummy = url.contains("macdn.aoneroom.com") || url.contains("please_update") || url.contains("update_app")
+                            var isDummy = MovieBoxWebContract.isPlaceholderUrl(url)
 
                             // Anti-Piracy Dummy Video Bypass
 
@@ -2327,7 +2327,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                             for (st in prioritizedStreams) {
                                 val fallbackUrl = st["url"]?.toString() ?: ""
 
-                                val fallbackIsDummy = fallbackUrl.contains("macdn.aoneroom.com") || fallbackUrl.contains("please_update") || fallbackUrl.contains("update_app")
+                                val fallbackIsDummy = MovieBoxWebContract.isPlaceholderUrl(fallbackUrl)
 
                                 if (!fallbackIsDummy && fallbackUrl.isNotEmpty()) {
                                     workingUrl = fallbackUrl
@@ -2610,7 +2610,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                         for (st in prioritizedStreams) {
                             var sUrl = st["url"]?.toString() ?: ""
                             val sCookie = st["signCookie"]?.toString() ?: workingCookie
-                            var isDummy = sUrl.contains("macdn.aoneroom.com") || sUrl.contains("please_update") || sUrl.contains("update_app") || sUrl.contains("b164fbfb43")
+                            var isDummy = MovieBoxWebContract.isPlaceholderUrl(sUrl)
                             if (isDummy && (sCookie.contains("urlprefix=") || sCookie.contains("CloudFront-Policy="))) {
                                 val decoded = decodeUrlPrefixFromCookie(sCookie)
                                 if (!decoded.isNullOrEmpty()) {
