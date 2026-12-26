@@ -1621,11 +1621,20 @@ class MovieBoxLocalRouter(private val context: Context) {
                             finalSubjectId = seasonSpecificSubjectId
                         }
 
+                        var resolvedTitle: String? = (detailData?.get("title") ?: detailData?.get("name"))?.toString()
+                        var resolvedDetailUrl: String? = detailData?.get("detailUrl")?.toString()?.takeIf { it.isNotBlank() }
                         if (finalSubjectId != subjectId) {
+                            resolvedDetailUrl = null
                             try {
                                 val dubDetailRaw = makeOfficialRequest("GET", "/wefeed-mobile-bff/subject-api/get", mapOf("subjectId" to finalSubjectId))
                                 val dubDetailResponse = parseJsonToMap(dubDetailRaw)
                                 val dubDetailData = dubDetailResponse["data"] as? Map<String, Any?>
+                                (dubDetailData?.get("title") ?: dubDetailData?.get("name"))?.toString()?.takeIf { it.isNotBlank() }?.let {
+                                    resolvedTitle = it
+                                }
+                                dubDetailData?.get("detailUrl")?.toString()?.takeIf { it.isNotBlank() }?.let {
+                                    resolvedDetailUrl = it
+                                }
                                 val dubDetectors = dubDetailData?.get("resourceDetectors") as? List<Map<String, Any?>> ?: emptyList()
                                 if (dubDetectors.isNotEmpty()) {
                                     allDetectors = dubDetectors
@@ -1654,14 +1663,24 @@ class MovieBoxLocalRouter(private val context: Context) {
 
                         if (finalResourceId != null) params["resourceId"] = finalResourceId
 
-                        val rootDetailUrl = detailData?.get("detailUrl")?.toString() ?: ""
-                        val webDetailUrl = if (finalSubjectId == subjectId && rootDetailUrl.isNotBlank()) rootDetailUrl else null
-                        val webPlay = tryResolveWebPlayback(
+                        val playV2 = MovieBoxPlayV2Client.resolve(
+                            client = webOkHttpClient,
                             subjectId = finalSubjectId,
                             season = if (isMovie) 0 else (resSe?.toIntOrNull() ?: 1),
                             episode = if (isMovie) 0 else (resEp?.toIntOrNull() ?: 1),
-                            detailUrl = webDetailUrl
+                            detailUrl = resolvedDetailUrl,
+                            title = resolvedTitle
                         )
+                        val webPlay = if (playV2 != null && playV2.streams.isNotEmpty()) {
+                            null
+                        } else {
+                            tryResolveWebPlayback(
+                                subjectId = finalSubjectId,
+                                season = if (isMovie) 0 else (resSe?.toIntOrNull() ?: 1),
+                                episode = if (isMovie) 0 else (resEp?.toIntOrNull() ?: 1),
+                                detailUrl = resolvedDetailUrl
+                            )
+                        }
 
                         var data: Map<String, Any?> = emptyMap()
 
@@ -1671,7 +1690,26 @@ class MovieBoxLocalRouter(private val context: Context) {
 
                         var webCaptions: List<MovieBoxWebCaption> = emptyList()
 
-                        if (webPlay != null) {
+                        if (playV2 != null && playV2.streams.isNotEmpty()) {
+                            webCaptions = playV2.captions
+                            val directMp4s = playV2.streams.filter { it.format == "MP4" }
+                            val chosenPlayV2 = if (directMp4s.isNotEmpty()) directMp4s else playV2.streams
+                            streams = chosenPlayV2.map { ws ->
+                                mapOf<String, Any?>(
+                                    "quality" to ws.quality,
+                                    "url" to ws.url,
+                                    "resolutions" to (if (ws.resolution > 0) ws.resolution.toString() else ""),
+                                    "resolution" to ws.resolution,
+                                    "size" to ws.size,
+                                    "duration" to ws.duration,
+                                    "format" to ws.format,
+                                    "signCookie" to ws.headerCookie,
+                                    "id" to ws.id,
+                                    "streamId" to ws.id
+                                )
+                            }.toMutableList()
+                            Log.i("LocalMovieBoxServer", "Play V2 resolved for $finalSubjectId: ${streams.size} full-length stream(s)")
+                        } else if (webPlay != null && webPlay.streams.isNotEmpty()) {
                             webCaptions = webPlay.captions
                             streams = webPlay.streams.map { ws ->
                                 mapOf<String, Any?>(
