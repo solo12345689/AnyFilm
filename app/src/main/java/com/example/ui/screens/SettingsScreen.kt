@@ -66,13 +66,10 @@ fun SettingsScreen(
         history.groupBy { it.subjectId }.map { it.value.first() }
     }
 
-    LaunchedEffect(viewModel.isLoggedIn, viewModel.isAniFam) {
+    LaunchedEffect(viewModel.isLoggedIn) {
         if (viewModel.isLoggedIn) {
             viewModel.checkUserSession()
             showLoginForm = false
-            if (viewModel.isAniFam) {
-                viewModel.syncAniFamHistory()
-            }
         }
     }
 
@@ -244,17 +241,12 @@ fun SettingsScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            val localAvatar = remember(user?.avatar, viewModel.isAniFam) {
-                                if (viewModel.isAniFam) {
-                                    val file = java.io.File(context.filesDir, "anifam_avatar.jpg")
-                                    if (file.exists() && file.length() > 0) file else user?.avatar
-                                } else {
-                                    val file = java.io.File(context.filesDir, "moviebox_avatar.jpg")
-                                    val legacy = java.io.File(context.filesDir, "avatar.jpg")
-                                    if (file.exists() && file.length() > 0) file 
-                                    else if (legacy.exists() && legacy.length() > 0) legacy 
-                                    else user?.avatar
-                                }
+                            val localAvatar = remember(user?.avatar) {
+                                val file = java.io.File(context.filesDir, "moviebox_avatar.jpg")
+                                val legacy = java.io.File(context.filesDir, "avatar.jpg")
+                                if (file.exists() && file.length() > 0) file
+                                else if (legacy.exists() && legacy.length() > 0) legacy
+                                else user?.avatar
                             }
                             if (viewModel.isLoggedIn && (!user?.avatar.isNullOrEmpty() || (localAvatar is java.io.File && localAvatar.exists()))) {
                                 AsyncImage(
@@ -530,8 +522,6 @@ fun SettingsScreen(
                 )
 
                 // Group 2: Content & Feed Preferences (Location + Manage Categories + Manage Providers)
-                var showLocationDialog by remember { mutableStateOf(false) }
-                var showProviderDialog by remember { mutableStateOf(false) }
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -539,190 +529,49 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Manage Providers Row
+                        // Single supported catalogue source
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { showProviderDialog = true }
                                 .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Image(
-                                    painter = painterResource(
-                                        id = when {
-                                            viewModel.isMusic -> R.drawable.ic_provider_music
-                                            viewModel.isMxPlayer -> R.drawable.ic_ott_mxplayer
-                                            viewModel.isCastle -> R.drawable.ic_provider_castle
-                                            viewModel.isAniFam -> R.drawable.ic_provider_anifam
-                                            else -> R.drawable.ic_provider_moviebox
-                                        }
-                                    ),
-                                    contentDescription = "Active Provider",
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = "Manage Providers",
-                                        fontSize = 15.sp,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = when {
-                                            viewModel.isMusic -> "Music"
-                                            viewModel.isMxPlayer -> "MX Player"
-                                            viewModel.isCastle -> "Castle"
-                                            viewModel.isAniFam -> "AniFam"
-                                            else -> "MovieBox"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Navigate",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        if (!viewModel.isMxPlayer) {
-                            HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.06f),
-                                thickness = 1.dp,
-                                modifier = Modifier.padding(horizontal = 14.dp)
-                            )
-                        }
-
-                        // Preferences: Watch Together (W2G) for AniFam, Location for MovieBox
-                        if (viewModel.isAniFam) {
-                            var showW2GScreen by remember { mutableStateOf(false) }
-                            Row(
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_provider_moviebox),
+                                contentDescription = "MovieBox",
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.loadPublicW2GRooms()
-                                        showW2GScreen = true
-                                    }
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Groups,
-                                        contentDescription = "Watch Together",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = "Watch Together (W2G)",
-                                            fontSize = 15.sp,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "Browse live rooms & join party",
-                                            fontSize = 12.sp,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Navigate",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            if (showW2GScreen) {
-                                WatchTogetherHubDialog(
-                                    viewModel = viewModel,
-                                    onDismiss = { showW2GScreen = false }
-                                )
-                            }
-
-                            HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.06f),
-                                thickness = 1.dp,
-                                modifier = Modifier.padding(horizontal = 14.dp)
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(7.dp))
                             )
-                        } else if (false && viewModel.isMovieBox) {
-                            // Location Selection Row (MovieBox only - hidden while MovieBox enforces IP-based region)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showLocationDialog = true }
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.LocationOn,
-                                        contentDescription = "Location",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = "Location",
-                                            fontSize = 15.sp,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = when (viewModel.customCountryIso.lowercase()) {
-                                                "us" -> "United States"
-                                                "au" -> "Australia"
-                                                "de" -> "Germany"
-                                                "nl" -> "Netherlands"
-                                                "fr" -> "France"
-                                                "it" -> "Italy"
-                                                "mx" -> "Mexico"
-                                                "id" -> "Indonesia"
-                                                "ph" -> "Philippines"
-                                                "my" -> "Malaysia"
-                                                "br" -> "Brazil"
-                                                "ru" -> "Russia"
-                                                "ke" -> "Kenya"
-                                                "ng" -> "Nigeria"
-                                                "ci" -> "Cote D'Ivoire"
-                                                "dz" -> "Algeria"
-                                                "pk" -> "Pakistan"
-                                                "bd" -> "Bangladesh"
-                                                else -> "India"
-                                            },
-                                            fontSize = 12.sp,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Navigate",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Content Source",
+                                    fontSize = 15.sp,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "MovieBox",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary
                                 )
                             }
-
-                            HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.06f),
-                                thickness = 1.dp,
-                                modifier = Modifier.padding(horizontal = 14.dp)
+                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = "ACTIVE",
+                                color = CinematicRed,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
                             )
                         }
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.06f),
+                            thickness = 1.dp,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        )
 
                         if (!viewModel.isMxPlayer) {
                             // Manage Categories Row
@@ -1717,8 +1566,8 @@ fun SettingsScreen(
                                 )
                                 val appVersion = remember {
                                     try {
-                                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.4"
-                                    } catch (_: Exception) { "1.0.4" }
+                                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.5"
+                                    } catch (_: Exception) { "1.0.5" }
                                 }
                                 Text(
                                     text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
@@ -1744,148 +1593,6 @@ fun SettingsScreen(
                     }
                 }
 
-                if (showProviderDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showProviderDialog = false },
-                        title = { Text("Select Provider", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                val providers = listOf(
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MOVIEBOX, "MovieBox", R.drawable.ic_provider_moviebox),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM, "AniFam", R.drawable.ic_provider_anifam),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE, "Castle", R.drawable.ic_provider_castle),
-                                    Triple(com.example.data.preferences.PreferencesManager.PROVIDER_MUSIC, "Music", R.drawable.ic_provider_music)
-                                )
-                                providers.forEach { prov ->
-                                    val isSelected = viewModel.activeProvider == prov.first
-                                    val opensSite = prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_ANIFAM ||
-                                        prov.first == com.example.data.preferences.PreferencesManager.PROVIDER_CASTLE
-
-                                    val onSelect = {
-                                        if (!isSelected) {
-                                            // Open the existing external site immediately; provider switching
-                                            // no longer waits for an ad timer or an unlock response.
-                                            if (opensSite) viewModel.launchSupportAd(context)
-                                            viewModel.switchProvider(prov.first)
-                                        }
-                                        showProviderDialog = false
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (isSelected) CinematicRed.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.04f))
-                                            .clickable { onSelect() }
-                                            .padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Image(
-                                                painter = painterResource(id = prov.third),
-                                                contentDescription = prov.second,
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                            )
-                                            Spacer(modifier = Modifier.width(14.dp))
-                                            Column {
-                                                Text(
-                                                    text = prov.second,
-                                                    color = TextPrimary,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                                if (opensSite) {
-                                                    Text(
-                                                        text = "Opens the site and switches immediately",
-                                                        fontSize = 11.sp,
-                                                        color = TextSecondary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        RadioButton(
-                                            selected = isSelected,
-                                            onClick = { onSelect() },
-                                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {},
-                        containerColor = ObsidianCard
-                    )
-                }
-
-                if (showLocationDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showLocationDialog = false },
-                        title = { Text("Select Region", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                                val regions = listOf(
-                                    Triple("40401", "in", "India"),
-                                    Triple("90101", "us", "United States"),
-                                    Triple("50501", "au", "Australia"),
-                                    Triple("26201", "de", "Germany"),
-                                    Triple("20408", "nl", "Netherlands"),
-                                    Triple("20801", "fr", "France"),
-                                    Triple("22201", "it", "Italy"),
-                                    Triple("334020", "mx", "Mexico"),
-                                    Triple("51010", "id", "Indonesia"),
-                                    Triple("51502", "ph", "Philippines"),
-                                    Triple("50212", "my", "Malaysia"),
-                                    Triple("72402", "br", "Brazil"),
-                                    Triple("25001", "ru", "Russia"),
-                                    Triple("63902", "ke", "Kenya"),
-                                    Triple("62120", "ng", "Nigeria"),
-                                    Triple("61203", "ci", "Cote D'Ivoire"),
-                                    Triple("60301", "dz", "Algeria"),
-                                    Triple("41001", "pk", "Pakistan"),
-                                    Triple("47001", "bd", "Bangladesh")
-                                )
-                                regions.forEach { reg ->
-                                    val isSelected = viewModel.customMcc == reg.first && viewModel.customCountryIso == reg.second
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                viewModel.applyCustomSandbox(reg.first, reg.second)
-                                                showLocationDialog = false
-                                            }
-                                            .padding(vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(
-                                            selected = isSelected,
-                                            onClick = {
-                                                viewModel.applyCustomSandbox(reg.first, reg.second)
-                                                showLocationDialog = false
-                                            },
-                                            colors = RadioButtonDefaults.colors(selectedColor = CinematicRed)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Text(reg.third, color = TextPrimary, fontSize = 16.sp)
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { showLocationDialog = false }) {
-                                Text("Close", color = TextSecondary)
-                            }
-                        },
-                        containerColor = ObsidianCard
-                    )
-                }
-
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                // Sign Out Button (if logged in)
                 if (viewModel.isLoggedIn) {
                     Button(
                         onClick = {

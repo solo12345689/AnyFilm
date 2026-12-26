@@ -746,6 +746,8 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                 }
 
                 val candidateDirs = buildList {
+                    // Always scan the exact directory selected by the app's storage setting.
+                    add(viewModel.getDownloadStorageDir(context))
                     add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "MovieHouse"))
                     add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "AnyFilm"))
                     context.getExternalFilesDirs(android.os.Environment.DIRECTORY_MOVIES)?.forEach { extDir ->
@@ -762,8 +764,12 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                     .filter { it.exists() && it.isDirectory }
                     .flatMap { dir ->
                         dir.walkTopDown()
-                            .maxDepth(4)
-                            .filter { it.isFile && it.extension.equals("mp4", ignoreCase = true) }
+                            .maxDepth(8)
+                            .filter {
+                                it.isFile &&
+                                    it.extension.lowercase(java.util.Locale.ROOT) in setOf("mp4", "m4v", "mkv", "webm", "avi", "mov", "ts") &&
+                                    !it.name.endsWith(".part", ignoreCase = true)
+                            }
                             .toList()
                     }
                     .distinctBy { it.absolutePath }

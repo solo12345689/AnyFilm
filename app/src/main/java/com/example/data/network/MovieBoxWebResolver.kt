@@ -24,9 +24,16 @@ object MovieBoxWebContract {
     const val MEDIA_UA = "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
     const val MEDIA_COOKIE = "Referer=https://movieboxhd.net/;Origin=https://movieboxhd.net"
 
+    // Reject the known short-preview signature, not the entire CDN host:
+    // full-length provider files may legitimately be served from macdn.aoneroom.com.
+    // Exact known placeholder signatures only. Do not reject a whole CDN host:
+    // full-length provider media may be served from the same macdn.aoneroom.com domain.
     private val DUMMY_MARKERS = listOf(
-        "macdn.aoneroom.com",
+        "notice.mp4",
         "b164fbfb4347792950bdfbfb563d39d9",
+        "1c7de0bd3393702d9191801f15f88f8d",
+        "9a0461bc39da389663bf3dbb17091d3f",
+        "80da52722ee7de7a4303290af6783424",
         "please_update",
         "update_app",
     )

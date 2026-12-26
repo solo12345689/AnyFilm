@@ -464,8 +464,13 @@ fun MusicRootShell(
                         )
                         providers.forEach { prov ->
                             val isSelected = movieViewModel.activeProvider == prov.first
+                            val opensSite = prov.first == PreferencesManager.PROVIDER_ANIFAM ||
+                                prov.first == PreferencesManager.PROVIDER_CASTLE
                             val onSelect = {
-                                movieViewModel.switchProvider(prov.first)
+                                if (!isSelected) {
+                                    if (opensSite) movieViewModel.launchSupportAd(context)
+                                    movieViewModel.switchProvider(prov.first)
+                                }
                                 showProviderDialog = false
                             }
                             Row(
@@ -489,6 +494,13 @@ fun MusicRootShell(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(prov.second, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        if (opensSite) {
+                                            Text(
+                                                text = "Opens the site and switches immediately",
+                                                fontSize = 11.sp,
+                                                color = Color.White.copy(alpha = 0.6f)
+                                            )
+                                        }
                                     }
                                 }
                                 RadioButton(

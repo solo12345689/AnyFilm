@@ -1,6 +1,6 @@
 {
-  "versionName": "1.0.4",
-  "versionCode": 18,
+  "versionName": "1.0.5",
+  "versionCode": 19,
   "forceUpdate": false,
   "changelog": "MovieHouse independent release. App updates are published through MovieHouse GitHub Releases. MovieBox remains the content API.",
   "downloadUrl": "https://github.com/maxido254/moviehouse-android/releases/latest/download/MovieHouse.apk"

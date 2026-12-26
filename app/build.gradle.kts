@@ -18,8 +18,8 @@ android {
     applicationId = "com.anyfilm.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 18
-    versionName = "1.0.4"
+    versionCode = 19
+    versionName = "1.0.5"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")

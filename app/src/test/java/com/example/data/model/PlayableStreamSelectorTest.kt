@@ -11,9 +11,9 @@ class PlayableStreamSelectorTest {
     @Test
     fun `highest quality skips provider placeholder URLs`() {
         val streams = listOf(
-            StreamItem("2160p", "https://macdn.aoneroom.com/other/sample.mp4"),
-            StreamItem("1080p", "https://video.example.test/movie-1080.mp4"),
-            StreamItem("720p", "https://video.example.test/movie-720.mp4")
+            StreamItem("2160p", "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4"),
+            StreamItem("1080p", "https://macdn.aoneroom.com/other/2026/09/05/movie-1080.mp4"),
+            StreamItem("720p", "https://macdn.aoneroom.com/other/2026/09/05/movie-720.mp4")
         )
 
         assertEquals("1080p", PlayableStreamSelector.highestQuality(streams)?.quality)
@@ -22,8 +22,8 @@ class PlayableStreamSelectorTest {
     @Test
     fun `requested quality falls back to a playable variant`() {
         val streams = listOf(
-            StreamItem("1080p", "https://macdn.aoneroom.com/other/sample.mp4"),
-            StreamItem("720p", "https://video.example.test/movie-720.mp4")
+            StreamItem("1080p", "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4"),
+            StreamItem("720p", "https://macdn.aoneroom.com/other/2026/09/05/movie-720.mp4")
         )
 
         assertEquals("720p", PlayableStreamSelector.select(streams, "1080p")?.quality)
@@ -40,12 +40,26 @@ class PlayableStreamSelectorTest {
     @Test
     fun `auto prefers an explicit adaptive stream but rejects placeholders`() {
         val streams = listOf(
-            StreamItem("Auto", "https://macdn.aoneroom.com/other/sample.mp4"),
-            StreamItem("720p", "https://video.example.test/movie-720.m3u8"),
-            StreamItem("480p", "https://video.example.test/movie-480.mp4")
+            StreamItem("Auto", "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4"),
+            StreamItem("720p", "https://macdn.aoneroom.com/other/2026/09/05/movie-720.m3u8"),
+            StreamItem("480p", "https://macdn.aoneroom.com/other/2026/09/05/movie-480.mp4")
         )
 
         assertEquals("720p", PlayableStreamSelector.select(streams, "Auto")?.quality)
-        assertTrue(PlayableStreamSelector.isPlayableUrl("https://video.example.test/movie-720.m3u8"))
+        assertTrue(PlayableStreamSelector.isPlayableUrl("https://macdn.aoneroom.com/other/2026/09/05/movie-720.m3u8"))
+    }
+
+    @Test
+    fun `real macdn CDN URLs are not rejected by hostname alone`() {
+        assertTrue(
+            PlayableStreamSelector.isPlayableUrl(
+                "https://macdn.aoneroom.com/other/2026/09/05/movie-stream.m3u8"
+            )
+        )
+        assertFalse(
+            PlayableStreamSelector.isPlayableUrl(
+                "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4"
+            )
+        )
     }
 }

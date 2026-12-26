@@ -152,12 +152,18 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    /** Shared UA/Referer/Cookie header map for engine-driven downloads. */
-    private fun buildBaseHeaderMap(cookies: String, defaultUserAgent: String): MutableMap<String, String> =
-        com.example.download.DownloadHeaders.build(cookies, defaultUserAgent)
-
-    private fun defaultDownloadUserAgent(streamUrl: String): String =
-        com.example.download.DownloadHeaders.defaultUserAgent(streamUrl)
+    /** Use the same provider-specific headers as Media3 playback. */
+    private fun buildBaseHeaderMap(
+        streamUrl: String,
+        cookies: String,
+        @Suppress("UNUSED_PARAMETER") isAniFam: Boolean = false
+    ): MutableMap<String, String> =
+        com.example.download.DownloadHeaders.buildForStream(
+            url = streamUrl,
+            cookies = cookies,
+            isAniFam = false,
+            isCastle = false
+        )
 
     /**
      * Triggers Android's standard runtime storage/media permission popup once if not granted yet,
@@ -295,13 +301,21 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val app = getApplication<Application>()
-                val candidateDirs = getAllDownloadCandidateDirs(app)
+                // Include the exact directory selected by the current storage mode first.
+                // This covers public Movies, app-specific storage and removable SD-card storage.
+                val candidateDirs = (getAllDownloadCandidateDirs(app) + getDownloadStorageDir(app))
+                    .distinctBy { it.absolutePath }
+                val supportedVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "avi", "mov", "ts")
                 val files = candidateDirs
                     .filter { it.exists() && it.isDirectory }
                     .flatMap { dir ->
                         dir.walkTopDown()
-                            .maxDepth(4)
-                            .filter { it.isFile && it.extension.equals("mp4", ignoreCase = true) }
+                            .maxDepth(8)
+                            .filter {
+                                it.isFile &&
+                                    it.extension.lowercase(java.util.Locale.ROOT) in supportedVideoExtensions &&
+                                    !it.name.endsWith(".part", ignoreCase = true)
+                            }
                             .toList()
                     }
                     .distinctBy { it.absolutePath }
@@ -379,11 +393,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val referer = when {
-                    posterUrl.contains("anifam", ignoreCase = true) -> "https://anifam.net/"
-                    posterUrl.contains("tmdb.org", ignoreCase = true) -> "https://www.themoviedb.org/"
-                    else -> "https://moviebox.ph/"
-                }
+                val referer = "https://moviebox.ph/"
                 val posterReq = okhttp3.Request.Builder()
                     .url(posterUrl)
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -465,7 +475,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                         val subFile = File(targetEpDir, fileName)
 
                         if (!subFile.exists() || subFile.length() == 0L) {
-                            val referer = if (sub.url.contains("anifam")) "https://anifam.net/" else "https://moviebox.ph/"
+                            val referer = "https://moviebox.ph/"
                             val req = okhttp3.Request.Builder()
                                 .url(sub.url)
                                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -584,14 +594,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         } ?: streamList.firstOrNull()
     }
 
-    private fun isUsableStreamUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val lower = url.lowercase()
-        return !lower.contains("b164fbfb4347792950bdfbfb563d39d9") &&
-            !lower.contains("macdn.aoneroom.com") &&
-            !lower.contains("please_update") &&
-            !lower.contains("update_app")
-    }
+    private fun isUsableStreamUrl(url: String?): Boolean =
+        com.example.data.model.PlayableStreamSelector.isPlayableUrl(url)
 
     private suspend fun resolveTargetSubjectForDownload(subject: MovieSubject, isAniFam: Boolean): MovieSubject {
         if (!subject.id.startsWith("tmdb_") || isAniFam) return subject
@@ -1034,20 +1038,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         if (!ensureStorageAccess(context)) return
         val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
-        val isAniFamStream = isAniFam ||
-                streamUrl.contains("zokoanime", ignoreCase = true) ||
-                streamUrl.contains("dramahot", ignoreCase = true) ||
-                streamUrl.contains("anifam", ignoreCase = true) ||
-                streamUrl.contains("shiora", ignoreCase = true) ||
-                streamUrl.contains("embermeadow", ignoreCase = true) ||
-                streamUrl.contains("megaplay", ignoreCase = true) ||
-                streamUrl.contains("laggedduringcutscene", ignoreCase = true) ||
-                streamUrl.contains("anipixcdn", ignoreCase = true)
-
-        if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
-            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality = targetQuality)
+        val useHlsDownloader = com.example.download.DownloadHeaders.isHlsStream(
+            url = streamUrl,
+            isAniFam = false,
+            isCastle = false
+        )
+        if (useHlsDownloader) {
+            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam = false, targetQuality = targetQuality)
         } else {
-            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles)
+            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam = false)
         }
     }
 
@@ -1057,7 +1056,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         safeTitle: String,
         streamUrl: String,
         cookies: String = "",
-        subtitles: List<SubtitleItem> = emptyList()
+        subtitles: List<SubtitleItem> = emptyList(),
+        isAniFam: Boolean = prefs.isAniFam
     ) {
         if (!ensureStorageAccess(context)) return
         val downloadId = nextInAppDownloadId.incrementAndGet()
@@ -1075,7 +1075,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         downloadShowPosterOnce(safeShowName, subject.poster, showDir)
         downloadAllSubtitles(epDir, cleanTitle, subtitles)
 
-        val headers = buildBaseHeaderMap(cookies, defaultDownloadUserAgent(streamUrl))
+        val headers = buildBaseHeaderMap(streamUrl, cookies, isAniFam)
         persistJobRow(
             downloadId = downloadId,
             title = safeTitle,
@@ -1297,76 +1297,17 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** Keep the original per-host UA/Referer/Origin defaults for HLS streams. */
-    private fun buildHlsHeaderMap(m3u8Url: String, cookies: String, isAniFam: Boolean): Map<String, String> {
-        val isAniFamStream = isAniFam ||
-                m3u8Url.contains("zokoanime", ignoreCase = true) ||
-                m3u8Url.contains("dramahot", ignoreCase = true) ||
-                m3u8Url.contains("anifam", ignoreCase = true) ||
-                m3u8Url.contains("shiora", ignoreCase = true) ||
-                m3u8Url.contains("embermeadow", ignoreCase = true) ||
-                m3u8Url.contains("megaplay", ignoreCase = true) ||
-                m3u8Url.contains("laggedduringcutscene", ignoreCase = true) ||
-                m3u8Url.contains("anipixcdn", ignoreCase = true)
-
-        var defaultUserAgent = com.example.download.DownloadHeaders.defaultUserAgent(m3u8Url)
-        var defaultReferer: String? = null
-        var defaultOrigin: String? = null
-
-        if (isAniFamStream) {
-            when {
-                m3u8Url.contains("shiora", ignoreCase = true) ||
-                m3u8Url.contains("embermeadow", ignoreCase = true) ||
-                m3u8Url.contains("megaplay", ignoreCase = true) ||
-                m3u8Url.contains("laggedduringcutscene", ignoreCase = true) -> {
-                    defaultReferer = "https://megaplay.buzz/"
-                    defaultOrigin = "https://megaplay.buzz"
-                    defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-                }
-                m3u8Url.contains("anipixcdn", ignoreCase = true) -> {
-                    defaultUserAgent = "okhttp/4.12.0"
-                }
-                else -> {
-                    defaultReferer = "https://zokoanime.video/"
-                    defaultOrigin = "https://zokoanime.video"
-                    defaultUserAgent = "okhttp/4.12.0"
-                }
-            }
-        }
-
-        val actualCookies = mutableListOf<String>()
-        var customUserAgent: String? = null
-        var customReferer: String? = null
-        var customOrigin: String? = null
-
-        if (cookies.isNotBlank()) {
-            cookies.split(";").forEach { rawPair ->
-                val pair = rawPair.trim()
-                if (pair.contains("=")) {
-                    val parts = pair.split("=", limit = 2)
-                    val k = parts[0].trim()
-                    val v = parts[1].trim()
-                    when {
-                        k.equals("User-Agent", ignoreCase = true) -> customUserAgent = v
-                        k.equals("Referer", ignoreCase = true) -> customReferer = v
-                        k.equals("Origin", ignoreCase = true) -> customOrigin = v
-                        else -> actualCookies.add("$k=$v")
-                    }
-                } else if (pair.isNotEmpty()) {
-                    actualCookies.add(pair)
-                }
-            }
-        }
-
-        val finalUserAgent = customUserAgent ?: defaultUserAgent
-        val finalReferer = customReferer ?: defaultReferer
-        val finalOrigin = customOrigin ?: defaultOrigin
-
-        val headers = linkedMapOf("User-Agent" to finalUserAgent)
-        if (!finalReferer.isNullOrBlank()) headers["Referer"] = finalReferer
-        if (!finalOrigin.isNullOrBlank()) headers["Origin"] = finalOrigin
-        if (actualCookies.isNotEmpty()) headers["Cookie"] = actualCookies.joinToString("; ")
-        return headers
-    }
+    private fun buildHlsHeaderMap(
+        m3u8Url: String,
+        cookies: String,
+        @Suppress("UNUSED_PARAMETER") isAniFam: Boolean
+    ): Map<String, String> =
+        com.example.download.DownloadHeaders.buildForStream(
+            url = m3u8Url,
+            cookies = cookies,
+            isAniFam = false,
+            isCastle = false
+        )
 
     private fun resolveSegmentUri(mediaUrl: String, trimmed: String): String {
         val resolved = try {
@@ -1485,8 +1426,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
 
-                // 3. Resolve every segment to an absolute URL (base query forwarding kept).
-                val segments = HlsPlaylistParser.parseSegments(mediaContent).map { resolveSegmentUri(mediaUrl, it) }
+                // 3. Resolve the initialization fragment first (fMP4 playlists), then
+                // every media segment. Without EXT-X-MAP the concatenated MP4 is incomplete.
+                val initializationSegment = HlsPlaylistParser.parseInitializationSegment(mediaContent)
+                val segments = buildList {
+                    initializationSegment?.let { add(resolveSegmentUri(mediaUrl, it)) }
+                    addAll(HlsPlaylistParser.parseSegments(mediaContent).map { resolveSegmentUri(mediaUrl, it) })
+                }
                 if (segments.isEmpty()) throw java.io.IOException("No video segments found in stream")
 
                 // 4. Transfer via the checkpointed engine. Never deletes the part file on entry.

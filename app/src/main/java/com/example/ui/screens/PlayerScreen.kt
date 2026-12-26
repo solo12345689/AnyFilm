@@ -258,6 +258,35 @@ object VideoCacheManager {
 }
 
 
+
+private fun playbackFailureMessage(error: androidx.media3.common.PlaybackException): String {
+    var cause: Throwable? = error
+    repeat(8) {
+        val current = cause
+        when (current) {
+            is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException -> {
+                return when (current.responseCode) {
+                    401, 403 -> "The selected provider source rejected the video request (HTTP ${current.responseCode}). Try another source or server from the same provider."
+                    404, 410 -> "The selected provider video source is no longer available (HTTP ${current.responseCode}). Try another source from the same provider."
+                    429 -> "The provider is temporarily rate-limiting video requests (HTTP 429). Wait briefly or select a lower quality."
+                    in 500..599 -> "The provider video server is temporarily unavailable (HTTP ${current.responseCode}). Try again shortly."
+                    else -> "The provider video server returned HTTP ${current.responseCode}."
+                }
+            }
+            is java.net.UnknownHostException ->
+                return "Could not reach the provider's video server. Check your connection or DNS settings."
+            is java.net.SocketTimeoutException ->
+                return "The provider's video server took too long to respond. Try again or select a lower quality."
+            is java.net.ConnectException ->
+                return "Could not connect to the provider's video server. Check your internet connection."
+            is androidx.media3.common.ParserException ->
+                return "The provider returned a video format the player could not read."
+        }
+        cause = current?.cause
+    }
+    return "Playback failed (${error.errorCodeName}). Try another quality or server from the same provider."
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(viewModel: MovieViewModel) {
@@ -267,28 +296,19 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
     val selectedStream = viewModel.selectedStream
     val rawUrl = selectedStream?.url ?: ""
-    val streamUrl = if (rawUrl == "https://macdn.aoneroom.com/other/2026/09/04/b164fbfb4347792950bdfbfb563d39d9.mp4") "" else rawUrl
+    val streamUrl = rawUrl.takeIf {
+        com.example.data.model.PlayableStreamSelector.isPlayableUrl(it)
+    }.orEmpty()
     val selectedCookie = selectedStream?.cookie ?: ""
     val subtitleUrl = viewModel.selectedSubtitle?.url
 
-    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam) {
-        val map = mutableMapOf<String, String>()
-        map["User-Agent"] = if (viewModel.isAniFam) "okhttp/4.12.0" else "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
-        if (viewModel.isAniFam || rawUrl.contains("dramahot.top") || rawUrl.contains("zokoanime") || rawUrl.contains("hakunaymatata")) {
-            map["Referer"] = "https://zokoanime.video/"
-            map["Origin"] = "https://zokoanime.video"
-        }
-        if (selectedCookie.isNotEmpty()) {
-            if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
-                selectedCookie.split(";").forEach { pair ->
-                    val parts = pair.split("=", limit = 2)
-                    if (parts.size == 2) map[parts[0].trim()] = parts[1].trim()
-                }
-            } else {
-                map["Cookie"] = selectedCookie
-            }
-        }
-        map
+    val previewHeaders = remember(rawUrl, selectedCookie, viewModel.isAniFam, viewModel.isCastle) {
+        com.example.download.DownloadHeaders.buildForStream(
+            url = rawUrl,
+            cookies = selectedCookie,
+            isAniFam = viewModel.isAniFam,
+            isCastle = viewModel.isCastle
+        )
     }
 
     var activeSheet by remember { mutableStateOf<String?>(null) }
@@ -663,37 +683,20 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     // Update stream and subtitle configuration
     LaunchedEffect(streamUrl, subtitleUrl, viewModel.currentEpisode?.episodeId, mediaRebuildTick) {
         if (streamUrl.isNotEmpty()) {
-            val defaultUa = when {
-                viewModel.isCastle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
-                viewModel.isAniFam -> "okhttp/4.12.0"
-                else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
-            }
+            val requestHeaders = com.example.download.DownloadHeaders.buildForStream(
+                url = streamUrl,
+                cookies = selectedCookie,
+                isAniFam = viewModel.isAniFam,
+                isCastle = viewModel.isCastle
+            )
+            val defaultUa = requestHeaders.remove("User-Agent")
+                ?: com.example.download.DownloadHeaders.defaultUserAgent(streamUrl)
             val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
                 .setUserAgent(defaultUa)
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(20000)
+                .setConnectTimeoutMs(20000)
+                .setReadTimeoutMs(30000)
                 .setAllowCrossProtocolRedirects(true)
-            
-            val requestHeaders = mutableMapOf<String, String>()
-            if (viewModel.isAniFam || streamUrl.contains("dramahot.top") || streamUrl.contains("zokoanime")) {
-                requestHeaders["Referer"] = "https://zokoanime.video/"
-                requestHeaders["Origin"] = "https://zokoanime.video"
-            }
-            if (selectedCookie.isNotEmpty()) {
-                if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
-                    selectedCookie.split(";").forEach { pair ->
-                        val parts = pair.split("=", limit = 2)
-                        if (parts.size == 2) {
-                            requestHeaders[parts[0].trim()] = parts[1].trim()
-                        }
-                    }
-                    requestHeaders["User-Agent"]?.let { ua ->
-                        httpDataSourceFactory.setUserAgent(ua)
-                    }
-                } else {
-                    requestHeaders["Cookie"] = selectedCookie
-                }
-            }
+
             if (requestHeaders.isNotEmpty()) {
                 httpDataSourceFactory.setDefaultRequestProperties(requestHeaders)
             }
@@ -819,32 +822,19 @@ fun PlayerScreen(viewModel: MovieViewModel) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val (nextUrl, nextCookie) = viewModel.resolveNextEpisodePreload() ?: return@withContext
-                val defaultUa = when {
-                    viewModel.isCastle || nextUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
-                    viewModel.isAniFam -> "okhttp/4.12.0"
-                    else -> "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
-                }
+                val headers = com.example.download.DownloadHeaders.buildForStream(
+                    url = nextUrl,
+                    cookies = nextCookie,
+                    isAniFam = viewModel.isAniFam,
+                    isCastle = viewModel.isCastle
+                )
+                val nextUa = headers.remove("User-Agent")
+                    ?: com.example.download.DownloadHeaders.defaultUserAgent(nextUrl)
                 val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                    .setUserAgent(defaultUa)
-                    .setConnectTimeoutMs(10000)
-                    .setReadTimeoutMs(15000)
+                    .setUserAgent(nextUa)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(20000)
                     .setAllowCrossProtocolRedirects(true)
-                val headers = mutableMapOf<String, String>()
-                if (viewModel.isAniFam || nextUrl.contains("dramahot.top") || nextUrl.contains("zokoanime")) {
-                    headers["Referer"] = "https://zokoanime.video/"
-                    headers["Origin"] = "https://zokoanime.video"
-                }
-                if (nextCookie.isNotEmpty()) {
-                    if (nextCookie.contains("=") && (nextCookie.contains("Referer=") || nextCookie.contains("Origin=") || nextCookie.contains("User-Agent="))) {
-                        nextCookie.split(";").forEach { pair ->
-                            val parts = pair.split("=", limit = 2)
-                            if (parts.size == 2) headers[parts[0].trim()] = parts[1].trim()
-                        }
-                        headers["User-Agent"]?.let { httpFactory.setUserAgent(it) }
-                    } else {
-                        headers["Cookie"] = nextCookie
-                    }
-                }
                 if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
 
                 val cacheFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
@@ -1047,7 +1037,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     }
                 } else {
                     isRetryingStream = false
-                    playbackError = "Playback failed. Please select another quality or episode."
+                    playbackError = playbackFailureMessage(error)
                 }
             }
 
@@ -2583,7 +2573,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 // Playback error / stream refresh banner (kept above the spinner)
                 if (playbackError != null || viewModel.streamRefreshError != null) {
                     Text(
-                        text = playbackError ?: viewModel.streamRefreshError ?: "",
+                        text = viewModel.streamRefreshError ?: playbackError ?: "",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,

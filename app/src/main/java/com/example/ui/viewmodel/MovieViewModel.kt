@@ -496,21 +496,6 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     val updateDownloadProgress: Int get() = settingsViewModel.updateDownloadProgress
     val updateStatusMessage: String get() = settingsViewModel.updateStatusMessage
     init {
-        com.example.data.network.MxPlayerNetworkClient.init(application)
-        viewModelScope.launch {
-            com.example.data.network.MxPlayerNetworkClient.episodeUpdates.collect { (subId, seasonNum, fullEps) ->
-                if (selectedSubject?.id == subId && selectedSeason == seasonNum && fullEps.isNotEmpty()) {
-                    episodesList = fullEps
-                }
-            }
-        }
-        viewModelScope.launch {
-            com.example.data.network.MxPlayerNetworkClient.ratingUpdates.collect { (subId, rating) ->
-                if (selectedSubject?.id == subId) {
-                    selectedSubject = selectedSubject?.copy(rating = rating)
-                }
-            }
-        }
         // Auto-migrate legacy blocked regions (CA, UK) to Australia (English/Hollywood)
         if (prefs.localIso.lowercase() in listOf("ca", "uk", "gb")) {
             prefs.localIso = "au"
@@ -582,7 +567,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
 
     fun scanDownloadedFiles() = downloadsViewModel.scanDownloadedFiles()
     fun switchProvider(provider: String) {
-        if (activeProvider == provider) return
+        // MovieBox is the sole catalogue source in MovieHouse.
+        if (provider != PreferencesManager.PROVIDER_MOVIEBOX || activeProvider == PreferencesManager.PROVIDER_MOVIEBOX) return
         val oldProvider = activeProvider
         providerSelectedTab[oldProvider] = selectedCategoryTab
         prefs.activeProvider = provider
@@ -1646,7 +1632,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 mediaDurationMs = existingProgress?.totalTime ?: 0L
 
                 val resolvedPlayInfo = repository.getPlayInfo(
-                    subject.id,
+                    activeSubjectId,
                     episode.seasonNumber,
                     episode.episodeNumber,
                     resourceId = selectedResource?.resourceId
@@ -1680,20 +1666,26 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
     fun retryCurrentStream(resumePositionMs: Long, onStreamResolved: (() -> Unit)? = null) {
         val subject = selectedSubject ?: return
         val episode = currentEpisode
+        val activeSubjectId = if (!isAniFam && selectedResource?.resourceId?.startsWith("dub_") == true) {
+            selectedResource!!.resourceId.substringAfter("dub_")
+        } else {
+            subject.id
+        }
         android.util.Log.i("MovieViewModel", "retryCurrentStream: re-resolving stream at ${resumePositionMs}ms")
         isPlaybackLoading = true
+        streamRefreshError = null
         viewModelScope.launch {
             try {
                 val resolvedPlayInfo = if (episode != null && subject.isTvShow) {
                     repository.getPlayInfo(
-                        subject.id,
+                        activeSubjectId,
                         episode.seasonNumber,
                         episode.episodeNumber,
                         resourceId = selectedResource?.resourceId
                     )
                 } else {
                     // Single movie / no current episode: same call shape as selectMovieDirect
-                    repository.getPlayInfo(subject.id, 0, 0, resourceId = selectedResource?.resourceId)
+                    repository.getPlayInfo(activeSubjectId, 0, 0, resourceId = selectedResource?.resourceId)
                 }
 
                 applyMxPlayerAudioTracks(subject)

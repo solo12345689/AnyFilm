@@ -633,21 +633,15 @@ class MovieRepository(
         }
     }
 
-    private fun isPikaShowSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("pikashow_")
-    }
+    // Provider-prefixed legacy IDs must never activate a secondary source.
+    // Every new catalogue, detail, episode and stream request stays on MovieBox.
+    private fun isPikaShowSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
-    private fun isCastleSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("castle_") || (isCastle && !subjectId.startsWith("anifam_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
-    }
+    private fun isCastleSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
-    private fun isAniFamSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("anifam_") || (isAniFam && !subjectId.startsWith("castle_") && !subjectId.startsWith("mxplayer_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
-    }
+    private fun isAniFamSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
-    private fun isMxPlayerSubject(subjectId: String): Boolean {
-        return subjectId.startsWith("mxplayer_") || (isMxPlayer && !subjectId.startsWith("castle_") && !subjectId.startsWith("anifam_") && !subjectId.startsWith("pikashow_") && !subjectId.startsWith("moviebox_") && !subjectId.startsWith("mb_") && !subjectId.startsWith("tmdb_"))
-    }
+    private fun isMxPlayerSubject(@Suppress("UNUSED_PARAMETER") subjectId: String): Boolean = false
 
     private fun parseAniFamId(subjectId: String): Int? {
         return subjectId.removePrefix("anifam_").toIntOrNull()
@@ -829,14 +823,39 @@ class MovieRepository(
         } else if (isMxPlayerSubject(subjectId)) {
             MxPlayerNetworkClient.getPlayInfo(subjectId, episode, season)
         } else if (isCastleSubject(subjectId)) {
-            CastleNetworkClient.getPlayInfo(subjectId, episode, season, resourceId)
+            val primary = CastleNetworkClient.getPlayInfo(subjectId, episode, season, resourceId)
+            val hasPlayableSource = primary.streamList.any {
+                PlayableStreamSelector.isPlayableUrl(it.url)
+            }
+            if (resourceId.isNullOrBlank() || hasPlayableSource) {
+                primary
+            } else {
+                // Retry only against Castle's own default language/server selection.
+                val fallback = CastleNetworkClient.getPlayInfo(subjectId, episode, season, null)
+                if (fallback.streamList.any { PlayableStreamSelector.isPlayableUrl(it.url) }) {
+                    android.util.Log.i(
+                        "MovieRepository",
+                        "Castle playback used its default resource after the selected resource returned no playable URL"
+                    )
+                    fallback
+                } else {
+                    primary
+                }
+            }
         } else if (isAniFamSubject(subjectId)) {
             val numId = parseAniFamId(subjectId) ?: return@withContext PlayInfo()
             val epId = aniFamEpisodeMap["${numId}_${episode}"]
                 ?: try {
                     val epResponse = aniFamApi.getEpisodes(numId)
                     val found = epResponse.data.find { it.episodeNumber == episode }
-                    found?.id
+                        // AniFam movie detail uses play-info episode 0, while its API can
+                        // expose the movie media item as the first episode numbered 1.
+                        ?: epResponse.data.firstOrNull().takeIf { episode == 0 }
+                    found?.let { item ->
+                        aniFamEpisodeMap["${numId}_${episode}"] = item.id
+                        aniFamEpisodeItemMap[item.id] = item
+                        item.id
+                    }
                 } catch (e: Exception) { null }
 
             if (epId == null) return@withContext PlayInfo()
@@ -853,7 +872,7 @@ class MovieRepository(
                 if (targetServerId != null) {
                     try {
                         val resolved = aniFamApi.resolveSource(epId, mapOf("server_id" to targetServerId, "track" to track))
-                        if (!resolved.url.isNullOrEmpty()) {
+                        if (PlayableStreamSelector.isPlayableUrl(resolved.url)) {
                             directSource = resolved
                         }
                     } catch (e: Exception) {
@@ -862,19 +881,25 @@ class MovieRepository(
                 }
 
                 if (directSource == null || directSource.url.isNullOrEmpty()) {
-                    directSource = playResp.sources.find { it.kind == "hls" && !it.url.isNullOrEmpty() }
+                    directSource = playResp.sources.find {
+                        it.kind == "hls" && PlayableStreamSelector.isPlayableUrl(it.url)
+                    }
                 }
                 if (directSource == null || directSource.url.isNullOrEmpty()) {
-                    val sId = playResp.sources.firstOrNull { it.server_id != null }?.server_id ?: 2
+                    val sId = playResp.sources.firstOrNull {
+                        it.server_id != null && PlayableStreamSelector.isPlayableUrl(it.url)
+                    }?.server_id ?: playResp.sources.firstOrNull { it.server_id != null }?.server_id ?: 2
                     try {
                         val resolved = aniFamApi.resolveSource(epId, mapOf("server_id" to sId, "track" to track))
-                        if (!resolved.url.isNullOrEmpty()) {
+                        if (PlayableStreamSelector.isPlayableUrl(resolved.url)) {
                             directSource = resolved
                         }
                     } catch (_: Exception) {}
                 }
                 if (directSource == null) {
-                    directSource = playResp.sources.firstOrNull { !it.url.isNullOrEmpty() }
+                    directSource = playResp.sources.firstOrNull {
+                        PlayableStreamSelector.isPlayableUrl(it.url)
+                    }
                 }
 
                 if (directSource?.url != null) {
@@ -974,9 +999,40 @@ class MovieRepository(
             }
         } else {
             try {
-                val rawInfo = api.playInfo(subjectId, season, episode, quality, resourceId)
-                rawInfo.copy(subTitleList = deduplicateSubtitles(rawInfo.subTitleList))
+                // MovieBox may return no usable source for a selected resource ID.
+                // Retry the same title/episode once with the provider's default resource
+                // before reporting that the item has no playable video.
+                val primary = try {
+                    api.playInfo(subjectId, season, episode, quality, resourceId)
+                } catch (e: Exception) {
+                    android.util.Log.e("MovieRepository", "MovieBox play-info request failed", e)
+                    return@withContext PlayInfo(emptyList(), emptyList())
+                }
+                val primaryHasPlayableUrl = primary.streamList
+                    .any { PlayableStreamSelector.isPlayableUrl(it.url) }
+
+                val resolvedInfo = if (resourceId.isNullOrBlank() || primaryHasPlayableUrl) {
+                    primary
+                } else {
+                    // Only do this second call after a completed but empty/placeholder response.
+                    // Do not double the wait when the first request timed out or lost connectivity.
+                    val fallback = runCatching {
+                        api.playInfo(subjectId, season, episode, quality, null)
+                    }.getOrNull()
+                    if (fallback?.streamList?.any { PlayableStreamSelector.isPlayableUrl(it.url) } == true) {
+                        android.util.Log.i(
+                            "MovieRepository",
+                            "MovieBox playback used its default resource after the selected resource returned no playable URL"
+                        )
+                        fallback
+                    } else {
+                        primary
+                    }
+                }
+
+                resolvedInfo.copy(subTitleList = deduplicateSubtitles(resolvedInfo.subTitleList))
             } catch (e: Exception) {
+                android.util.Log.e("MovieRepository", "MovieBox play-info request failed", e)
                 PlayInfo(emptyList(), emptyList())
             }
         }
@@ -1058,100 +1114,17 @@ class MovieRepository(
     }
 
     suspend fun getSearchSuggestions(query: String? = null): List<String> = withContext(Dispatchers.IO) {
-        val cleanQuery = query?.trim()
-        if (!cleanQuery.isNullOrEmpty()) {
-            val tmdbSuggestions = try {
-                com.example.data.network.TmdbOttService.searchSuggestions(cleanQuery, animeOnly = isAniFam)
-            } catch (_: Exception) {
+        try {
+            val cleanQuery = query?.trim().orEmpty()
+            val response = api.getSearchSuggestions(cleanQuery.ifEmpty { null })
+            if (response.code == 0 || response.code == 200) {
+                response.data.distinctBy { it.lowercase() }
+            } else {
                 emptyList()
             }
-            if (isAniFam) {
-                val aniFamExtra = if (tmdbSuggestions.size < 6) {
-                    try {
-                        aniFamApi.searchSuggest(cleanQuery).map { it.displayName }
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                } else emptyList()
-                return@withContext (tmdbSuggestions + aniFamExtra).distinctBy { it.lowercase() }.take(15)
-            }
-            if (tmdbSuggestions.isNotEmpty()) {
-                return@withContext tmdbSuggestions
-            }
-            return@withContext try {
-                val response = api.getSearchSuggestions(cleanQuery)
-                if (response.code == 0 || response.code == 200) response.data else emptyList()
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
-
-        if (isCastle) {
-            listOf(
-                "Mirzapur",
-                "Panchayat",
-                "Naruto: Shippuden",
-                "Demon Slayer: Kimetsu no Yaiba",
-                "Jujutsu Kaisen",
-                "Kalki 2898 AD",
-                "Jawan",
-                "Pushpa: The Rise",
-                "Stree 2",
-                "Kota Factory",
-                "Money Heist",
-                "Squid Game",
-                "Stranger Things"
-            )
-        } else if (isAniFam) {
-            listOf(
-                "Solo Leveling",
-                "Demon Slayer: Kimetsu no Yaiba",
-                "Jujutsu Kaisen",
-                "Attack on Titan",
-                "One Piece",
-                "Naruto: Shippuden",
-                "Bleach: Thousand-Year Blood War",
-                "Chainsaw Man",
-                "Spy x Family",
-                "Death Note"
-            )
-        } else {
-            try {
-                val response = api.getSearchSuggestions(null)
-                if ((response.code == 0 || response.code == 200) && response.data.isNotEmpty()) {
-                    response.data
-                } else {
-                    listOf(
-                        "Deadpool & Wolverine",
-                        "Dune: Part Two",
-                        "Loki",
-                        "Stranger Things",
-                        "House of the Dragon",
-                        "Oppenheimer",
-                        "The Boys",
-                        "Avengers: Endgame",
-                        "Breaking Bad",
-                        "Spider-Man: Across the Spider-Verse"
-                    )
-                }
-            } catch (e: Exception) {
-                if (query.isNullOrBlank()) {
-                    listOf(
-                        "Deadpool & Wolverine",
-                        "Dune: Part Two",
-                        "Loki",
-                        "Stranger Things",
-                        "House of the Dragon",
-                        "Oppenheimer",
-                        "The Boys",
-                        "Avengers: Endgame",
-                        "Breaking Bad",
-                        "Spider-Man: Across the Spider-Verse"
-                    )
-                } else {
-                    emptyList()
-                }
-            }
+        } catch (e: Exception) {
+            android.util.Log.w("MovieRepository", "MovieBox search suggestions unavailable: ${e.message}")
+            emptyList()
         }
     }
 
@@ -1163,7 +1136,6 @@ class MovieRepository(
         memoryTrendingCache.clear()
         memoryCategoryCache.clear()
         memorySectionsCache.clear()
-        CastleNetworkClient.clearCache()
     }
 
     // ==================== AniFam Continue Watching & Progress ====================
