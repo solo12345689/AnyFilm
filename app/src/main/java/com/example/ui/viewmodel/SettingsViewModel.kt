@@ -238,7 +238,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
-                val remoteVersionCode = Regex("""versionCode\\s*[:=]\\s*(\\d+)""")
+                val remoteVersionCode = Regex("""versionCode\s*[:=]?\s*(\d+)""")
                     .find(changelog)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                 val packageInfo = getApplication<Application>().packageManager
                     .getPackageInfo(getApplication<Application>().packageName, 0)
