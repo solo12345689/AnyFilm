@@ -295,13 +295,21 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val app = getApplication<Application>()
-                val candidateDirs = getAllDownloadCandidateDirs(app)
+                // Include the exact directory selected by the current storage mode first.
+                // This covers public Movies, app-specific storage and removable SD-card storage.
+                val candidateDirs = (getAllDownloadCandidateDirs(app) + getDownloadStorageDir(app))
+                    .distinctBy { it.absolutePath }
+                val supportedVideoExtensions = setOf("mp4", "m4v", "mkv", "webm", "avi", "mov", "ts")
                 val files = candidateDirs
                     .filter { it.exists() && it.isDirectory }
                     .flatMap { dir ->
                         dir.walkTopDown()
-                            .maxDepth(4)
-                            .filter { it.isFile && it.extension.equals("mp4", ignoreCase = true) }
+                            .maxDepth(8)
+                            .filter {
+                                it.isFile &&
+                                    it.extension.lowercase(java.util.Locale.ROOT) in supportedVideoExtensions &&
+                                    !it.name.endsWith(".part", ignoreCase = true)
+                            }
                             .toList()
                     }
                     .distinctBy { it.absolutePath }
