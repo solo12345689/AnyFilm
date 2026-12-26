@@ -2,7 +2,6 @@ package com.example.worker
 
 import android.content.Context
 import android.os.Build
-import android.util.Base64
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
