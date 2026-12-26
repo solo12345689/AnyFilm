@@ -313,12 +313,12 @@ fun downloadVideo(
             destFile.parentFile?.mkdirs()
             request.setDestinationUri(android.net.Uri.fromFile(destFile))
         } else if (usingPublicDir) {
-            request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_MOVIES, "AnyFilm/$safeShowPrefix/$safeTitle/$fileName")
+            request.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_MOVIES, "MovieHouse/$safeShowPrefix/$safeTitle/$fileName")
         } else if (usingAppExternalDir) {
             request.setDestinationInExternalFilesDir(
                 context,
                 android.os.Environment.DIRECTORY_MOVIES,
-                "AnyFilm/$safeShowPrefix/$safeTitle/$fileName"
+                "MovieHouse/$safeShowPrefix/$safeTitle/$fileName"
             )
         } else {
             val destFile = java.io.File(epDir, fileName)
@@ -747,10 +747,15 @@ fun DownloadScreen(viewModel: MovieViewModel) {
                 }
 
                 val candidateDirs = buildList {
+                    add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "MovieHouse"))
                     add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "AnyFilm"))
                     context.getExternalFilesDirs(android.os.Environment.DIRECTORY_MOVIES)?.forEach { extDir ->
-                        if (extDir != null) add(java.io.File(extDir, "AnyFilm"))
+                        if (extDir != null) {
+                            add(java.io.File(extDir, "MovieHouse"))
+                            add(java.io.File(extDir, "AnyFilm"))
+                        }
                     }
+                    add(java.io.File(context.filesDir, "MovieHouse"))
                     add(java.io.File(context.filesDir, "AnyFilm"))
                     add(java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "Genga World"))
                 }.distinctBy { it.absolutePath }
