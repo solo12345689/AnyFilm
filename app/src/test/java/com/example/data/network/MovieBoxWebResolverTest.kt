@@ -55,6 +55,19 @@ class MovieBoxWebResolverTest {
     }
 
     @Test
+    fun fullLengthStreamOnMacdnHostIsNotRejectedByHostnameAlone() {
+        val url = "https://macdn.aoneroom.com/media/full-length-feature-film-1080.mp4"
+        val json = play(
+            """{"format":"MP4","id":"444","url":"$url","resolutions":"1080","duration":7200,"codecName":"h264","vipLocked":false}"""
+        )
+
+        val result = MovieBoxWebContract.parsePlay(json)
+
+        assertEquals(listOf(url), result.streams.map { it.url })
+        assertFalse(MovieBoxWebContract.isPlaceholderUrl(url))
+    }
+
+    @Test
     fun restrictedAndLockedFlagsReturnNoSource() {
         val limited = JSONObject("""{"code":0,"data":{"hasResource":true,"limited":true,"vipLocked":false,"streams":[]}}""")
         assertTrue(MovieBoxWebContract.parsePlay(limited).restricted)
