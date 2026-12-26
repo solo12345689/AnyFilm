@@ -1682,6 +1682,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         val episode = currentEpisode
         android.util.Log.i("MovieViewModel", "retryCurrentStream: re-resolving stream at ${resumePositionMs}ms")
         isPlaybackLoading = true
+        streamRefreshError = null
         viewModelScope.launch {
             try {
                 val resolvedPlayInfo = if (episode != null && subject.isTvShow) {
