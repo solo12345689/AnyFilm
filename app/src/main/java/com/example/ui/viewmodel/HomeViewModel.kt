@@ -15,6 +15,8 @@ import com.example.data.network.MovieBoxRetrofitClient
 import com.example.data.preferences.PreferencesManager
 import com.example.data.repository.MovieRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -258,19 +260,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
-                val sections = withContext(Dispatchers.IO) {
-                    repository.getCategorySections(tabId, 1, 30)
+                // Fetch the home sections and MovieBox trending feed together.
+                // Other providers include their trending items in the home sections.
+                val (sections, trending) = coroutineScope {
+                    val sectionsTask = async(Dispatchers.IO) {
+                        repository.getCategorySections(tabId, 1, 30)
+                    }
+                    val trendingTask = if (!prefs.isCastle && !prefs.isAniFam && !prefs.isMxPlayer) {
+                        async(Dispatchers.IO) { repository.getTrending(1, 20) }
+                    } else null
+                    Pair(sectionsTask.await(), trendingTask?.await().orEmpty())
                 }
                 if (sections.isNotEmpty() && selectedCategoryTab == tabId) {
                     _categorySections.value = sections
                     categorySectionsCache["${currentProviderKey}_$tabId"] = sections
                 }
 
-                // MovieBox has a separate trending endpoint. The other providers
-                // already include their home/trending data in the sections call.
-                if (!prefs.isCastle && !prefs.isAniFam && !prefs.isMxPlayer) {
-                    val trending = withContext(Dispatchers.IO) { repository.getTrending(1, 20) }
-                    if (trending.isNotEmpty()) _trendingMovies.value = trending
+                if (trending.isNotEmpty()) {
+                    _trendingMovies.value = trending
                 } else if (sections.isNotEmpty()) {
                     val homeItems = sections.firstOrNull { it.items.isNotEmpty() }?.items.orEmpty()
                     if (homeItems.isNotEmpty()) _trendingMovies.value = homeItems
