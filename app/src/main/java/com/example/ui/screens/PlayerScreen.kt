@@ -262,7 +262,8 @@ object VideoCacheManager {
 private fun playbackFailureMessage(error: androidx.media3.common.PlaybackException): String {
     var cause: Throwable? = error
     repeat(8) {
-        when (val current = cause) {
+        val current = cause
+        when (current) {
             is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException -> {
                 return when (current.responseCode) {
                     401, 403 -> "The selected provider source rejected the video request (HTTP ${current.responseCode}). Try another source or server from the same provider."
