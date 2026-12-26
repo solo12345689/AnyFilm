@@ -262,7 +262,7 @@ fun HomeScreen(viewModel: MovieViewModel) {
                                                     text = "★ ${heroMovie.rating}",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFFFC107)
+                                                    color = AccentAmber
                                                 )
                                             }
                                         }
@@ -905,14 +905,14 @@ fun AllCatalogScreen(
                                     .width(3.dp)
                                     .height(18.dp)
                                     .background(
-                                        if (isSelected) Color(0xFF10B981) else Color.Transparent,
+                                        if (isSelected) CinematicRed else Color.Transparent,
                                         RoundedCornerShape(2.dp)
                                     )
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = cat.name,
-                                color = if (isSelected) Color(0xFF10B981) else TextSecondary,
+                                color = if (isSelected) CinematicRed else TextSecondary,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 2,
@@ -1037,7 +1037,7 @@ fun AllCatalogScreen(
                                             Button(
                                                 onClick = { viewModel.selectSubject(movie) },
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = Color(0xFF10B981)
+                                                    containerColor = CinematicRed
                                                 ),
                                                 shape = RoundedCornerShape(6.dp),
                                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -1195,7 +1195,7 @@ fun AllCatalogScreen(
                             }
                             Button(
                                 onClick = { viewModel.selectSubject(movie) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                 modifier = Modifier.height(34.dp)
