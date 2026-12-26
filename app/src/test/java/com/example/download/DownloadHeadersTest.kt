@@ -38,4 +38,45 @@ class DownloadHeadersTest {
         assertEquals(DownloadHeaders.ANIFAM_UA, DownloadHeaders.defaultUserAgent("https://megaplay.buzz/x.m3u8"))
         assertEquals(DownloadHeaders.MOVIEBOX_UA, DownloadHeaders.defaultUserAgent("https://bcdn.example/a.mp4"))
     }
+
+    @Test
+    fun playbackAndDownloadsShareTheAnyFilmAniFamHostHeaders() {
+        val megaPlay = DownloadHeaders.buildForStream(
+            url = "https://shiora.example/movie/index.m3u8",
+            cookies = "",
+            isAniFam = true
+        )
+        assertEquals(DownloadHeaders.ANIFAM_UA, megaPlay["User-Agent"])
+        assertEquals("https://megaplay.buzz/", megaPlay["Referer"])
+        assertEquals("https://megaplay.buzz", megaPlay["Origin"])
+
+        val zoko = DownloadHeaders.buildForStream(
+            url = "https://zokoanime.video/movie/index.m3u8",
+            cookies = "",
+            isAniFam = true
+        )
+        assertEquals("https://zokoanime.video/", zoko["Referer"])
+    }
+
+    @Test
+    fun providerSuppliedMediaHeadersOverrideAnyFilmDefaults() {
+        val headers = DownloadHeaders.buildForStream(
+            url = "https://shiora.example/movie/index.m3u8",
+            cookies = "Referer=https://provider.example/; Origin=https://provider.example; session=abc",
+            isAniFam = true
+        )
+        assertEquals("https://provider.example/", headers["Referer"])
+        assertEquals("https://provider.example", headers["Origin"])
+        assertEquals("session=abc", headers["Cookie"])
+    }
+
+    @Test
+    fun castleSourcesUseTheirOriginalUserAgent() {
+        val headers = DownloadHeaders.buildForStream(
+            url = "https://fcxmb.com/movie/index.m3u8",
+            cookies = "",
+            isCastle = true
+        )
+        assertEquals(DownloadHeaders.CASTLE_UA, headers["User-Agent"])
+    }
 }
