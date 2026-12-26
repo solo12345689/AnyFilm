@@ -156,13 +156,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     private fun buildBaseHeaderMap(
         streamUrl: String,
         cookies: String,
-        isAniFam: Boolean = prefs.isAniFam
+        @Suppress("UNUSED_PARAMETER") isAniFam: Boolean = false
     ): MutableMap<String, String> =
         com.example.download.DownloadHeaders.buildForStream(
             url = streamUrl,
             cookies = cookies,
-            isAniFam = isAniFam,
-            isCastle = prefs.isCastle
+            isAniFam = false,
+            isCastle = false
         )
 
     /**
@@ -393,11 +393,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val referer = when {
-                    posterUrl.contains("anifam", ignoreCase = true) -> "https://anifam.net/"
-                    posterUrl.contains("tmdb.org", ignoreCase = true) -> "https://www.themoviedb.org/"
-                    else -> "https://moviebox.ph/"
-                }
+                val referer = "https://moviebox.ph/"
                 val posterReq = okhttp3.Request.Builder()
                     .url(posterUrl)
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -479,7 +475,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                         val subFile = File(targetEpDir, fileName)
 
                         if (!subFile.exists() || subFile.length() == 0L) {
-                            val referer = if (sub.url.contains("anifam")) "https://anifam.net/" else "https://moviebox.ph/"
+                            val referer = "https://moviebox.ph/"
                             val req = okhttp3.Request.Builder()
                                 .url(sub.url)
                                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -1042,25 +1038,15 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         if (!ensureStorageAccess(context)) return
         val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
-        val isAniFamStream = isAniFam ||
-                streamUrl.contains("zokoanime", ignoreCase = true) ||
-                streamUrl.contains("dramahot", ignoreCase = true) ||
-                streamUrl.contains("anifam", ignoreCase = true) ||
-                streamUrl.contains("shiora", ignoreCase = true) ||
-                streamUrl.contains("embermeadow", ignoreCase = true) ||
-                streamUrl.contains("megaplay", ignoreCase = true) ||
-                streamUrl.contains("laggedduringcutscene", ignoreCase = true) ||
-                streamUrl.contains("anipixcdn", ignoreCase = true)
-
         val useHlsDownloader = com.example.download.DownloadHeaders.isHlsStream(
             url = streamUrl,
-            isAniFam = isAniFamStream,
-            isCastle = prefs.isCastle
+            isAniFam = false,
+            isCastle = false
         )
         if (useHlsDownloader) {
-            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality = targetQuality)
+            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam = false, targetQuality = targetQuality)
         } else {
-            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam)
+            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam = false)
         }
     }
 
@@ -1311,12 +1297,16 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** Keep the original per-host UA/Referer/Origin defaults for HLS streams. */
-    private fun buildHlsHeaderMap(m3u8Url: String, cookies: String, isAniFam: Boolean): Map<String, String> =
+    private fun buildHlsHeaderMap(
+        m3u8Url: String,
+        cookies: String,
+        @Suppress("UNUSED_PARAMETER") isAniFam: Boolean
+    ): Map<String, String> =
         com.example.download.DownloadHeaders.buildForStream(
             url = m3u8Url,
             cookies = cookies,
-            isAniFam = isAniFam,
-            isCastle = prefs.isCastle
+            isAniFam = false,
+            isCastle = false
         )
 
     private fun resolveSegmentUri(mediaUrl: String, trimmed: String): String {
