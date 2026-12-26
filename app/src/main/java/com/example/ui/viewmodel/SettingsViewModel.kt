@@ -200,100 +200,82 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun checkForUpdates(isManualCheck: Boolean = false, onComplete: ((Boolean, String) -> Unit)? = null) {
         viewModelScope.launch(Dispatchers.IO) {
-            if (isManualCheck) isCheckingUpdate = true
+            if (isManualCheck) withContext(Dispatchers.Main) { isCheckingUpdate = true }
             try {
-                val endpoints = listOf(
-                    String(Base64.decode("aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL21heGlkbzI1NC9tb3ZpZWhvdXNlLWFuZHJvaWQvbW92aWVob3VzZS1icmFuZGluZy92ZXJzaW9uLmpzb24=", Base64.DEFAULT), Charsets.UTF_8).trim(),
-                    String(Base64.decode("aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL21heGlkbzI1NC9tb3ZpZWhvdXNlLWFuZHJvaWQvbW92aWVob3VzZS1icmFuZGluZy92ZXJzaW9uLmpzb24=", Base64.DEFAULT), Charsets.UTF_8).trim()
-                )
-
-                val client = OkHttpClient.Builder()
-                    .connectTimeout(10, TimeUnit.SECONDS)
-                    .readTimeout(10, TimeUnit.SECONDS)
+                val request = Request.Builder()
+                    .url("https://api.github.com/repos/maxido254/moviehouse-android/releases/latest")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .header("User-Agent", "MovieHouse-Android")
                     .build()
-
-                var bodyString: String? = null
-                for (targetUrl in endpoints) {
-                    try {
-                        val finalUrl = if (targetUrl.contains("jsdelivr")) "$targetUrl?t=${System.currentTimeMillis()}" else targetUrl
-                        val request = Request.Builder()
-                            .url(finalUrl)
-                            .header("User-Agent", "MovieHouse")
-                            .header("Cache-Control", "no-cache")
-                            .build()
-
-                        val response = client.newCall(request).execute()
-                        if (response.isSuccessful) {
-                            bodyString = response.body?.string()
-                            if (!bodyString.isNullOrBlank()) break
-                        }
-                    } catch (_: Exception) {}
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(12, TimeUnit.SECONDS)
+                    .build()
+                val response = client.newCall(request).execute()
+                val bodyString = response.use {
+                    if (it.isSuccessful) it.body?.string() else null
+                }
+                if (bodyString.isNullOrBlank()) {
+                    withContext(Dispatchers.Main) {
+                        if (isManualCheck) onComplete?.invoke(false, "No MovieHouse release is available yet.")
+                    }
+                    return@launch
                 }
 
-                if (!bodyString.isNullOrBlank()) {
-                    val json = JSONObject(bodyString)
-                    val remoteVersionName = json.optString("versionName", "").trim()
-                    val remoteVersionCode = json.optInt("versionCode", 0)
-                    val forceUpdate = json.optBoolean("forceUpdate", false)
-                    val changelog = json.optString("changelog", "").trim()
-                    val downloadUrl = json.optString("downloadUrl", "").trim()
-
-                    val currentVersionCode = try {
-                        val pInfo = getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pInfo.longVersionCode.toInt() else pInfo.versionCode
-                    } catch (_: Exception) { 2 }
-
-                    val currentVersionName = try {
-                        getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "2.0"
-                    } catch (_: Exception) { "2.0" }
-
-                    val hasNewerVersion = (remoteVersionCode > currentVersionCode) || isVersionGreater(remoteVersionName, currentVersionName)
-
-                    if (hasNewerVersion && downloadUrl.isNotEmpty()) {
-                        @Suppress("DEPRECATION")
-                        val prefsManager = android.preference.PreferenceManager.getDefaultSharedPreferences(getApplication<Application>())
-                        val lastDismissedMillis = prefsManager.getLong("last_update_dismissed_timestamp", 0L)
-                        val fiveDaysMillis = 5L * 24 * 60 * 60 * 1000
-                        val isCooldownPassed = (System.currentTimeMillis() - lastDismissedMillis) >= fiveDaysMillis
-
-                        if (forceUpdate || isManualCheck || isCooldownPassed) {
-                            withContext(Dispatchers.Main) {
-                                availableUpdateInfo = AppUpdateInfo(
-                                    latestVersionName = remoteVersionName.ifEmpty { "v$remoteVersionCode" },
-                                    latestVersionCode = remoteVersionCode,
-                                    changelog = changelog,
-                                    downloadUrl = downloadUrl,
-                                    isForceUpdate = forceUpdate
-                                )
-                                onComplete?.invoke(true, "New update v$remoteVersionName available!")
-                            }
-                        } else {
-                            withContext(Dispatchers.Main) {
-                                if (isManualCheck) {
-                                    onComplete?.invoke(true, "New update v$remoteVersionName available!")
-                                }
-                            }
+                val json = JSONObject(bodyString)
+                val remoteVersionName = json.optString("tag_name", "").removePrefix("v").trim()
+                val changelog = json.optString("body", "").trim()
+                val assets = json.optJSONArray("assets")
+                var downloadUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val assetName = asset.optString("name", "")
+                        if (assetName.endsWith(".apk", ignoreCase = true)) {
+                            downloadUrl = asset.optString("browser_download_url", "").trim()
+                            if (downloadUrl.isNotEmpty()) break
                         }
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            if (isManualCheck) {
-                                onComplete?.invoke(false, "You are using the latest version ($currentVersionName)")
-                            }
-                        }
+                    }
+                }
+
+                val remoteVersionCode = Regex("""versionCode\\s*[:=]\\s*(\\d+)""")
+                    .find(changelog)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val packageInfo = getApplication<Application>().packageManager
+                    .getPackageInfo(getApplication<Application>().packageName, 0)
+                val currentVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    packageInfo.longVersionCode.toInt()
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageInfo.versionCode
+                }
+                val currentVersionName = packageInfo.versionName ?: "Unknown"
+                val hasNewerVersion = remoteVersionName.isNotEmpty() &&
+                    (remoteVersionCode > currentVersionCode || isVersionGreater(remoteVersionName, currentVersionName))
+
+                if (hasNewerVersion && downloadUrl.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        availableUpdateInfo = AppUpdateInfo(
+                            latestVersionName = remoteVersionName,
+                            latestVersionCode = remoteVersionCode,
+                            changelog = changelog,
+                            downloadUrl = downloadUrl,
+                            isForceUpdate = false
+                        )
+                        if (isManualCheck) onComplete?.invoke(true, "MovieHouse $remoteVersionName is available.")
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        if (isManualCheck) onComplete?.invoke(false, "Unable to reach update server. Check your internet connection.")
+                        availableUpdateInfo = null
+                        if (isManualCheck) onComplete?.invoke(false, "MovieHouse is up to date ($currentVersionName).")
                     }
                 }
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
-                    if (isManualCheck) onComplete?.invoke(false, "Unable to reach update server. Check your internet connection.")
+                    if (isManualCheck) onComplete?.invoke(false, "Unable to check MovieHouse releases. Try again when online.")
                 }
             } finally {
-                withContext(Dispatchers.Main) {
-                    isCheckingUpdate = false
-                }
+                withContext(Dispatchers.Main) { isCheckingUpdate = false }
             }
         }
     }
