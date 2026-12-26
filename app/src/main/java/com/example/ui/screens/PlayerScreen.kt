@@ -280,8 +280,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             map["Origin"] = "https://zokoanime.video"
         }
         if (selectedCookie.isNotEmpty()) {
-            if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
-                selectedCookie.split(";").forEach { pair ->
+            if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent=") || selectedCookie.contains("X-MB-Token="))) {
+                com.example.download.DownloadHeaders.splitCookieDirectives(selectedCookie).forEach { pair ->
                     val parts = pair.split("=", limit = 2)
                     if (parts.size == 2) map[parts[0].trim()] = parts[1].trim()
                 }
@@ -673,8 +673,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 requestHeaders["Origin"] = "https://zokoanime.video"
             }
             if (selectedCookie.isNotEmpty()) {
-                if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent="))) {
-                    selectedCookie.split(";").forEach { pair ->
+                if (selectedCookie.contains("=") && (selectedCookie.contains("Referer=") || selectedCookie.contains("Origin=") || selectedCookie.contains("User-Agent=") || selectedCookie.contains("X-MB-Token="))) {
+                    com.example.download.DownloadHeaders.splitCookieDirectives(selectedCookie).forEach { pair ->
                         val parts = pair.split("=", limit = 2)
                         if (parts.size == 2) {
                             requestHeaders[parts[0].trim()] = parts[1].trim()
@@ -830,8 +830,8 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     headers["Origin"] = "https://zokoanime.video"
                 }
                 if (nextCookie.isNotEmpty()) {
-                    if (nextCookie.contains("=") && (nextCookie.contains("Referer=") || nextCookie.contains("Origin=") || nextCookie.contains("User-Agent="))) {
-                        nextCookie.split(";").forEach { pair ->
+                    if (nextCookie.contains("=") && (nextCookie.contains("Referer=") || nextCookie.contains("Origin=") || nextCookie.contains("User-Agent=") || nextCookie.contains("X-MB-Token="))) {
+                        com.example.download.DownloadHeaders.splitCookieDirectives(nextCookie).forEach { pair ->
                             val parts = pair.split("=", limit = 2)
                             if (parts.size == 2) headers[parts[0].trim()] = parts[1].trim()
                         }

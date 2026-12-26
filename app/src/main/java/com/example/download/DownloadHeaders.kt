@@ -31,12 +31,55 @@ object DownloadHeaders {
         else -> MOVIEBOX_UA
     }
 
+    /**
+     * Splits semicolon-delimited header/cookie directives without breaking semicolons
+     * inside parenthesized User-Agent tokens (e.g. `(Windows NT 10.0; Win64; x64)`).
+     */
+    fun splitCookieDirectives(cookies: String): List<String> {
+        val parts = mutableListOf<String>()
+        val current = StringBuilder()
+        var parenDepth = 0
+        var i = 0
+        while (i < cookies.length) {
+            val ch = cookies[i]
+            when (ch) {
+                '(' -> {
+                    parenDepth++
+                    current.append(ch)
+                }
+                ')' -> {
+                    if (parenDepth > 0) parenDepth--
+                    current.append(ch)
+                }
+                ';' -> {
+                    val rest = cookies.substring(i + 1).trimStart()
+                    val isDirectiveBoundary = rest.startsWith("referer=", ignoreCase = true) ||
+                        rest.startsWith("origin=", ignoreCase = true) ||
+                        rest.startsWith("user-agent=", ignoreCase = true) ||
+                        rest.startsWith("x-mb-token=", ignoreCase = true)
+                    if (parenDepth == 0 || isDirectiveBoundary) {
+                        val token = current.toString().trim()
+                        if (token.isNotEmpty()) parts.add(token)
+                        current.setLength(0)
+                        if (isDirectiveBoundary) parenDepth = 0
+                    } else {
+                        current.append(ch)
+                    }
+                }
+                else -> current.append(ch)
+            }
+            i++
+        }
+        val tail = current.toString().trim()
+        if (tail.isNotEmpty()) parts.add(tail)
+        return parts
+    }
+
     fun build(cookies: String, defaultUserAgent: String): MutableMap<String, String> {
         val headers = linkedMapOf("User-Agent" to defaultUserAgent)
         if (cookies.isNotBlank()) {
             val extraCookies = mutableListOf<String>()
-            cookies.split(";").forEach { rawPair ->
-                val pair = rawPair.trim()
+            splitCookieDirectives(cookies).forEach { pair ->
                 if (pair.isNotEmpty()) {
                     val lower = pair.lowercase()
                     when {

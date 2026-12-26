@@ -1334,10 +1334,10 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         var customUserAgent: String? = null
         var customReferer: String? = null
         var customOrigin: String? = null
+        var customMbToken: String? = null
 
         if (cookies.isNotBlank()) {
-            cookies.split(";").forEach { rawPair ->
-                val pair = rawPair.trim()
+            com.example.download.DownloadHeaders.splitCookieDirectives(cookies).forEach { pair ->
                 if (pair.contains("=")) {
                     val parts = pair.split("=", limit = 2)
                     val k = parts[0].trim()
@@ -1346,6 +1346,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                         k.equals("User-Agent", ignoreCase = true) -> customUserAgent = v
                         k.equals("Referer", ignoreCase = true) -> customReferer = v
                         k.equals("Origin", ignoreCase = true) -> customOrigin = v
+                        k.equals("X-MB-Token", ignoreCase = true) -> customMbToken = v
                         else -> actualCookies.add("$k=$v")
                     }
                 } else if (pair.isNotEmpty()) {
@@ -1361,6 +1362,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         val headers = linkedMapOf("User-Agent" to finalUserAgent)
         if (!finalReferer.isNullOrBlank()) headers["Referer"] = finalReferer
         if (!finalOrigin.isNullOrBlank()) headers["Origin"] = finalOrigin
+        if (!customMbToken.isNullOrBlank()) headers["X-MB-Token"] = customMbToken!!
         if (actualCookies.isNotEmpty()) headers["Cookie"] = actualCookies.joinToString("; ")
         return headers
     }

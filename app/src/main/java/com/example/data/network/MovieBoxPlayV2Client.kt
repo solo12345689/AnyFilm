@@ -40,7 +40,7 @@ object MovieBoxPlayV2Client {
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val PLAY_V2_MEDIA_COOKIE =
-        "Referer=$OFFICIAL_BASE/;Origin=$OFFICIAL_BASE;User-Agent=$USER_AGENT"
+        "Referer=$OFFICIAL_BASE/;Origin=$OFFICIAL_BASE"
 
     private const val TAG = "MovieBoxPlayV2"
     private const val PLAY_V2_VERSION = 1
@@ -64,7 +64,7 @@ object MovieBoxPlayV2Client {
     private val sessionLock = Any()
     @Volatile
     private var cachedSession: PlaySession? = null
-    private val detailPathCache = ConcurrentHashMap<String, String>()
+    private val detailPathCache = ConcurrentHashMap<String, Pair<String, String>>()
     private val secureRandom = SecureRandom()
 
     data class PlaySession(
@@ -111,7 +111,47 @@ object MovieBoxPlayV2Client {
     ): ResolvedWebPlay? {
         if (subjectId.isBlank()) return null
         val isMovie = season <= 0 && episode <= 0
-        val detailPath = resolveDetailPath(client, subjectId, detailUrl, title, isMovie) ?: return null
+        val tried = HashSet<String>()
+        var lastRestricted = false
+
+        fun attempt(targetSubjectId: String, targetDetailPath: String): ResolvedWebPlay? {
+            if (targetSubjectId.isBlank() || targetDetailPath.isBlank()) return null
+            if (!tried.add("$targetSubjectId:$targetDetailPath")) return null
+            val res = resolveForTarget(client, targetSubjectId, targetDetailPath, season, episode, isMovie)
+            if (res != null && res.streams.isNotEmpty()) {
+                detailPathCache[subjectId] = targetSubjectId to targetDetailPath
+                return res
+            }
+            if (res?.restricted == true) lastRestricted = true
+            return null
+        }
+
+        // 1. Try cached mapping or mobile detailUrl first.
+        detailPathCache[subjectId]?.let { (cachedSid, cachedDp) ->
+            attempt(cachedSid, cachedDp)?.let { return it }
+        }
+        MovieBoxWebContract.detailPathFromDetailUrl(detailUrl)?.let { dp ->
+            attempt(subjectId, dp)?.let { return it }
+        }
+
+        // 2. Fall back to officialmoviebox.com web search when detailUrl is missing or returned empty/preview-only.
+        val candidates = resolveSearchCandidates(client, subjectId, title, isMovie)
+        for (cand in candidates) {
+            val candSid = cand.subjectId.ifBlank { subjectId }
+            attempt(candSid, cand.detailPath)?.let { return it }
+        }
+
+        return if (lastRestricted) ResolvedWebPlay(emptyList(), emptyList(), restricted = true) else null
+    }
+
+    private fun resolveForTarget(
+        client: OkHttpClient,
+        subjectId: String,
+        detailPath: String,
+        season: Int,
+        episode: Int,
+        isMovie: Boolean,
+    ): ResolvedWebPlay? {
         val watchReferer = buildWatchReferer(subjectId, detailPath, isMovie, season, episode)
 
         val queryEntries = mutableListOf(
@@ -225,45 +265,34 @@ object MovieBoxPlayV2Client {
         ).take(8)
     }
 
-    private fun resolveDetailPath(
+    private fun resolveSearchCandidates(
         client: OkHttpClient,
         subjectId: String,
-        detailUrl: String?,
         title: String?,
         isMovie: Boolean,
-    ): String? {
-        detailPathCache[subjectId]?.let { return it }
-        MovieBoxWebContract.detailPathFromDetailUrl(detailUrl)?.let {
-            detailPathCache[subjectId] = it
-            return it
-        }
+    ): List<CandidateSubject> {
         val cleanTitle = title?.trim().orEmpty()
-        if (cleanTitle.isEmpty()) return null
+        if (cleanTitle.isEmpty()) return emptyList()
         val candidates = searchWebSubjects(client, cleanTitle)
-        if (candidates.isEmpty()) return null
+        if (candidates.isEmpty()) return emptyList()
 
-        candidates.firstOrNull { it.subjectId == subjectId && it.detailPath.isNotEmpty() }?.let {
-            detailPathCache[subjectId] = it.detailPath
-            return it.detailPath
-        }
-
+        val exact = candidates.filter { it.subjectId == subjectId && it.detailPath.isNotEmpty() }
         val targetNorm = normalizeTitle(cleanTitle.replace(Regex("\\[[^\\]]*]"), " "))
-        val best = candidates
+        val scored = candidates
+            .filter { it.subjectId != subjectId && it.detailPath.isNotEmpty() }
             .map { cand -> cand to scoreCandidate(cand, targetNorm, isMovie) }
             .filter { it.second >= 45 }
-            .maxByOrNull { it.second }
-            ?.first
-            ?: return null
-
-        detailPathCache[subjectId] = best.detailPath
-        return best.detailPath
+            .sortedByDescending { it.second }
+            .map { it.first }
+        return (exact + scored).take(3)
     }
 
     private fun searchWebSubjects(client: OkHttpClient, keyword: String): List<CandidateSubject> {
         return try {
-            val url = "$OFFICIAL_BASE/web/searchResult?keyword=${URLEncoder.encode(keyword, "UTF-8")}"
+            val url = "$OFFICIAL_BASE/web/searchResult?keyword=${enc(keyword)}"
             val req = Request.Builder()
                 .url(url)
+                .header("Cookie", "token=")
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "text/html,application/xhtml+xml")
                 .header("Referer", "$OFFICIAL_BASE/")
@@ -308,7 +337,9 @@ object MovieBoxPlayV2Client {
                         for (i in 1 until value.length()) list.add(hydrate(value.opt(i)))
                         return list
                     }
-                    if (tag is String && value.length() == 2) return null
+                    if (tag is String && value.length() == 2 &&
+                        tag in setOf("Date", "BigInt", "RegExp", "URL", "Map", "EmptyRef", "EmptyShallowRef", "Symbol")
+                    ) return null
                     val list = ArrayList<Any?>(value.length())
                     hydrated[idx] = list
                     for (i in 0 until value.length()) {
@@ -660,5 +691,5 @@ object MovieBoxPlayV2Client {
     private fun b64uDecode(str: String): ByteArray =
         Base64.decode(str, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
-    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 }

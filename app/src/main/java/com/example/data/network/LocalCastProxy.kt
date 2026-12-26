@@ -122,10 +122,10 @@ class LocalCastProxy(private val castOkHttpClient: OkHttpClient) {
         var customUserAgent: String? = null
         var customReferer: String? = null
         var customOrigin: String? = null
+        var customMbToken: String? = null
 
         if (cookie.isNotBlank()) {
-            cookie.split(";").forEach { rawPair ->
-                val pair = rawPair.trim()
+            com.example.download.DownloadHeaders.splitCookieDirectives(cookie).forEach { pair ->
                 if (pair.contains("=")) {
                     val parts = pair.split("=", limit = 2)
                     val k = parts[0].trim()
@@ -134,6 +134,7 @@ class LocalCastProxy(private val castOkHttpClient: OkHttpClient) {
                         k.equals("User-Agent", ignoreCase = true) -> customUserAgent = v
                         k.equals("Referer", ignoreCase = true) -> customReferer = v
                         k.equals("Origin", ignoreCase = true) -> customOrigin = v
+                        k.equals("X-MB-Token", ignoreCase = true) -> customMbToken = v
                         else -> actualCookies.add("$k=$v")
                     }
                 } else if (pair.isNotEmpty()) {
@@ -152,6 +153,9 @@ class LocalCastProxy(private val castOkHttpClient: OkHttpClient) {
         }
         if (!finalOrigin.isNullOrBlank()) {
             requestBuilder.header("Origin", finalOrigin)
+        }
+        if (!customMbToken.isNullOrBlank()) {
+            requestBuilder.header("X-MB-Token", customMbToken!!)
         }
         if (actualCookies.isNotEmpty()) {
             requestBuilder.header("Cookie", actualCookies.joinToString("; "))

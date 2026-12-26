@@ -1,5 +1,6 @@
 package com.example.download
 
+import com.example.data.network.MovieBoxPlayV2Client
 import com.example.data.network.MovieBoxWebContract
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,5 +38,28 @@ class DownloadHeadersTest {
         assertTrue(DownloadHeaders.isAniFamUrl("https://anifam.example/m3u8"))
         assertEquals(DownloadHeaders.ANIFAM_UA, DownloadHeaders.defaultUserAgent("https://megaplay.buzz/x.m3u8"))
         assertEquals(DownloadHeaders.MOVIEBOX_UA, DownloadHeaders.defaultUserAgent("https://bcdn.example/a.mp4"))
+    }
+
+    @Test
+    fun playV2MediaCookieAndSemicolonUserAgentPreserveHeadersAndMbToken() {
+        val playV2Headers = DownloadHeaders.build(
+            cookies = "${MovieBoxPlayV2Client.PLAY_V2_MEDIA_COOKIE};X-MB-Token=Edge-Cache-Cookie=urlprefix=abc:sign=def:t=123",
+            defaultUserAgent = DownloadHeaders.MOVIEBOX_UA
+        )
+        assertEquals("https://officialmoviebox.com/", playV2Headers["Referer"])
+        assertEquals("https://officialmoviebox.com", playV2Headers["Origin"])
+        assertEquals("Edge-Cache-Cookie=urlprefix=abc:sign=def:t=123", playV2Headers["X-MB-Token"])
+        assertEquals(DownloadHeaders.MOVIEBOX_UA, playV2Headers["User-Agent"])
+        assertFalse(playV2Headers.containsKey("Cookie"))
+
+        val uaWithSemicolon = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        val complexHeaders = DownloadHeaders.build(
+            cookies = "session=abc; User-Agent=$uaWithSemicolon; Referer=https://officialmoviebox.com/; X-MB-Token=Edge-Cache-Cookie=xyz",
+            defaultUserAgent = DownloadHeaders.MOVIEBOX_UA
+        )
+        assertEquals(uaWithSemicolon, complexHeaders["User-Agent"])
+        assertEquals("https://officialmoviebox.com/", complexHeaders["Referer"])
+        assertEquals("Edge-Cache-Cookie=xyz", complexHeaders["X-MB-Token"])
+        assertEquals("session=abc", complexHeaders["Cookie"])
     }
 }
