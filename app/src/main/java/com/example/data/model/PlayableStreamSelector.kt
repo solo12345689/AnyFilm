@@ -10,7 +10,6 @@ import java.util.Locale
 object PlayableStreamSelector {
     private val rejectedUrlMarkers = listOf(
         "b164fbfb4347792950bdfbfb563d39d9",
-        "macdn.aoneroom.com",
         "please_update",
         "update_app"
     )
