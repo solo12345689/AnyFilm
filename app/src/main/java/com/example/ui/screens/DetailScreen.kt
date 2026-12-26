@@ -191,13 +191,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             modifier = Modifier.weight(1f)
                         )
                         if (!subject.isTvShow) {
-                            IconButton(onClick = {
-                                if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                    viewModel.showSupportDialog = true
-                                } else {
-                                    openDownloadSheet(null)
-                                }
-                            }) {
+                            IconButton(onClick = { openDownloadSheet(null) }) {
                                 Icon(
                                     imageVector = Icons.Filled.Download,
                                     contentDescription = "Download Movie",
@@ -385,13 +379,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                     // Action buttons
                     if (!subject.isTvShow && !viewModel.isLoadingEpisodes) {
                         Button(
-                            onClick = {
-                                if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                    viewModel.showSupportDialog = true
-                                } else {
-                                    viewModel.selectMovieDirect()
-                                }
-                            },
+                            onClick = { viewModel.selectMovieDirect() },
                             colors = ButtonDefaults.buttonColors(containerColor = CinematicRed),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -407,13 +395,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                         Spacer(modifier = Modifier.height(10.dp))
 
                         OutlinedButton(
-                            onClick = {
-                                if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                    viewModel.showSupportDialog = true
-                                } else {
-                                    openDownloadSheet(null)
-                                }
-                            },
+                            onClick = { openDownloadSheet(null) },
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = ObsidianCard,
                                 contentColor = Color.White
@@ -518,13 +500,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp, vertical = 6.dp)
-                                .clickable {
-                                    if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                        viewModel.showSupportDialog = true
-                                    } else {
-                                        viewModel.selectEpisode(ep)
-                                    }
-                                }
+                                .clickable { viewModel.selectEpisode(ep) }
                                 .background(ObsidianCard, RoundedCornerShape(8.dp))
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -556,13 +532,7 @@ fun DetailScreen(viewModel: MovieViewModel) {
                             }
                             val context = LocalContext.current
                             IconButton(
-                                onClick = {
-                                    if ((viewModel.isCastle || viewModel.isAniFam) && !viewModel.refreshPremiumUnlockStatus()) {
-                                        viewModel.showSupportDialog = true
-                                    } else {
-                                        openDownloadSheet(ep)
-                                    }
-                                },
+                                onClick = { openDownloadSheet(ep) },
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
