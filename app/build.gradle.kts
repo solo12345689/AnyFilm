@@ -18,8 +18,8 @@ android {
     applicationId = "com.anyfilm.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 15
-    versionName = "4.10"
+    versionCode = 16
+    versionName = "4.11"
   }
 
   val keystorePropertiesFile = rootProject.file("key.properties")
@@ -113,7 +113,7 @@ dependencies {
   implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
-  implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.10.0")
+  implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.11.0")
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   debugImplementation(libs.androidx.compose.ui.tooling)
