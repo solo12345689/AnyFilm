@@ -2,14 +2,14 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Cinematic Obsidian Theme Colors
-val ObsidianDark = Color(0xFF090A10)
-val ObsidianCard = Color(0xFF141622)
-val CinematicRed = Color(0xFFE50914)
-val CrimsonRed = Color(0xFFB81D24)
-val AccentAmber = Color(0xFFFF8C00)
-val TextPrimary = Color(0xFFF5F5F7)
-val TextSecondary = Color(0xFF9E9EAF)
+// MovieHouse cinematic palette: deep violet surfaces with a vivid purple accent.
+val ObsidianDark = Color(0xFF090711)
+val ObsidianCard = Color(0xFF171326)
+val CinematicRed = Color(0xFF8B5CF6) // Retained identifier for compatibility with existing UI components.
+val CrimsonRed = Color(0xFF6D28D9)
+val AccentAmber = Color(0xFFC4B5FD)
+val TextPrimary = Color(0xFFF7F4FF)
+val TextSecondary = Color(0xFFB7AEC9)
 
 // Legacy compatibility
 val Purple80 = Color(0xFFD0BCFF)
