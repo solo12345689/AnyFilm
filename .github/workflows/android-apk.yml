@@ -38,7 +38,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # The action's default list includes the removed "tools" package.
           packages: platform-tools
 
       - name: Set up Gradle
@@ -62,42 +61,81 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Upload MovieHouse APK
+      - name: Upload MovieHouse debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: MovieHouse-APK
+          name: MovieHouse-debug-APK
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
 
   release:
-    name: Publish APK release
+    name: Build and publish signed MovieHouse release
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/moviehouse-branding'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/moviehouse-branding' && vars.MOVIEHOUSE_RELEASE_SIGNING_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    timeout-minutes: 45
+    env:
+      KEYSTORE_BASE64: ${{ secrets.MOVIEHOUSE_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.MOVIEHOUSE_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.MOVIEHOUSE_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.MOVIEHOUSE_KEY_PASSWORD }}
 
     steps:
-      - name: Download APK
-        uses: actions/download-artifact@v4
-        with:
-          name: MovieHouse-APK
-          path: apk
+      - name: Check out source
+        uses: actions/checkout@v4
 
-      - name: Create GitHub release
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure release signing
+        shell: bash
+        run: |
+          test -n "$KEYSTORE_BASE64" || (echo "Missing MOVIEHOUSE_KEYSTORE_BASE64 secret" && exit 1)
+          test -n "$KEYSTORE_PASSWORD" || (echo "Missing MOVIEHOUSE_KEYSTORE_PASSWORD secret" && exit 1)
+          test -n "$KEY_ALIAS" || (echo "Missing MOVIEHOUSE_KEY_ALIAS secret" && exit 1)
+          test -n "$KEY_PASSWORD" || (echo "Missing MOVIEHOUSE_KEY_PASSWORD secret" && exit 1)
+          echo "$KEYSTORE_BASE64" | base64 --decode > release-key.jks
+          {
+            echo "storeFile=release-key.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > key.properties
+
+      - name: Build signed release APK
+        run: chmod +x ./gradlew && ./gradlew assembleRelease --stacktrace
+
+      - name: Publish MovieHouse GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: moviehouse-build-${{ github.run_number }}
+        shell: bash
         run: |
-          mv apk/*.apk MovieHouse.apk
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)
+          test -n "$VERSION_NAME" && test -n "$VERSION_CODE"
+          TAG="v$VERSION_NAME"
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          cp "$APK" MovieHouse.apk
+          NOTES="MovieHouse $VERSION_NAME (versionCode $VERSION_CODE). Signed release APK. Content services remain configured in the app."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" MovieHouse.apk --clobber
+            gh release edit "$TAG" --title "MovieHouse $VERSION_NAME" --notes "$NOTES" --latest
           else
-            gh release create "$TAG" MovieHouse.apk \
-              --target "$GITHUB_SHA" \
-              --title "MovieHouse build ${{ github.run_number }}" \
-              --notes "Debug-signed test build of commit $GITHUB_SHA. Uninstall any earlier build before installing, as signing keys differ between runs." \
-              --latest
+            gh release create "$TAG" MovieHouse.apk --target "$GITHUB_SHA" --title "MovieHouse $VERSION_NAME" --notes "$NOTES" --latest
           fi
