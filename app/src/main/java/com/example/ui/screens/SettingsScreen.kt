@@ -1598,7 +1598,6 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(18.dp))
 
                 // Social links
-                Spacer(modifier = Modifier.height(18.dp))
                 Text(
                     text = "FOLLOW MOVIEHOUSE",
                     fontSize = 11.sp,
