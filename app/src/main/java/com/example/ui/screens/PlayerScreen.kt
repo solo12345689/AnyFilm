@@ -3374,7 +3374,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         type = "text/plain"
                                         putExtra(
                                             Intent.EXTRA_TEXT,
-                                            "Watching ${subject.name} on AnyFilm\nDownload AnyFilm: https://anyfilm.pages.dev/"
+                                            "Watching ${subject.name} on MovieHouse\nMovieHouse releases: https://github.com/maxido254/moviehouse-android/releases/latest"
                                         )
                                     }
                                     context.startActivity(Intent.createChooser(send, "Share"))
