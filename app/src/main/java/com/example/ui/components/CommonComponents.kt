@@ -289,6 +289,7 @@ fun formatTime(milliseconds: Long): String {
     return String.format("%02d:%02d", minutes, seconds)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadQualityPickerSheet(
     title: String = "Select Download Quality",

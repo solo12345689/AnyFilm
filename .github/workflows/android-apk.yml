@@ -139,3 +139,39 @@ jobs:
           else
             gh release create "$TAG" MovieHouse.apk --target "$GITHUB_SHA" --title "MovieHouse $VERSION_NAME" --notes "$NOTES" --latest
           fi
+
+  release-debug:
+    name: Publish debug APK release (signing not set up)
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/moviehouse-branding' && vars.MOVIEHOUSE_RELEASE_SIGNING_ENABLED != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: MovieHouse-debug-APK
+          path: apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)
+          test -n "$VERSION_NAME" && test -n "$VERSION_CODE"
+          TAG="v$VERSION_NAME"
+          # Not named MovieHouse.apk, so the in-app updater never offers a debug build.
+          cp apk/*.apk MovieHouse-debug.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; leaving it unchanged. Bump the version to publish again."
+          else
+            gh release create "$TAG" MovieHouse-debug.apk --target "$GITHUB_SHA" --title "MovieHouse $VERSION_NAME" \
+              --notes "MovieHouse $VERSION_NAME (versionCode $VERSION_CODE). Debug-signed test build; uninstall any earlier build before installing." --latest
+          fi

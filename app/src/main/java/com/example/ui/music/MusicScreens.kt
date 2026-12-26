@@ -464,17 +464,9 @@ fun MusicRootShell(
                         )
                         providers.forEach { prov ->
                             val isSelected = movieViewModel.activeProvider == prov.first
-                            val isMovieBox = prov.first == PreferencesManager.PROVIDER_MOVIEBOX
-                            val isUnlocked = isMovieBox || movieViewModel.refreshPremiumUnlockStatus()
                             val onSelect = {
-                                if (isUnlocked) {
-                                    movieViewModel.switchProvider(prov.first)
-                                    showProviderDialog = false
-                                } else {
-                                    movieViewModel.pendingProviderSwitch = prov.first
-                                    movieViewModel.showSupportDialog = true
-                                    showProviderDialog = false
-                                }
+                                movieViewModel.switchProvider(prov.first)
+                                showProviderDialog = false
                             }
                             Row(
                                 modifier = Modifier
@@ -497,13 +489,6 @@ fun MusicRootShell(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(prov.second, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                        if (!isMovieBox && movieViewModel.remoteAdsEnabled) {
-                                            Text(
-                                                text = if (isUnlocked) "Unlocked (${movieViewModel.getRemainingUnlockTimeFormatted()})" else "12h Pass (Free)",
-                                                fontSize = 11.sp,
-                                                color = if (isUnlocked) SpotifyGreen else Color.White.copy(alpha = 0.6f)
-                                            )
-                                        }
                                     }
                                 }
                                 RadioButton(

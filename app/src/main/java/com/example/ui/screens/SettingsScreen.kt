@@ -1717,8 +1717,8 @@ fun SettingsScreen(
                                 )
                                 val appVersion = remember {
                                     try {
-                                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "4.12"
-                                    } catch (_: Exception) { "4.12" }
+                                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.4"
+                                    } catch (_: Exception) { "1.0.4" }
                                 }
                                 Text(
                                     text = if (viewModel.isCheckingUpdate) "Checking latest version..." else "Current: v$appVersion",
