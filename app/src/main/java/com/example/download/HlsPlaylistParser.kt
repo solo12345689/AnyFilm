@@ -43,6 +43,23 @@ object HlsPlaylistParser {
     fun selectHighestVariant(variants: List<Variant>): Variant? =
         variants.maxByOrNull { it.bandwidth } ?: variants.firstOrNull()
 
+
+    /**
+     * Return the HLS initialization segment from an EXT-X-MAP tag (fragmented MP4).
+     * The init segment must be written before media fragments or the resulting file
+     * is not a complete playable MP4.
+     */
+    fun parseInitializationSegment(content: String): String? {
+        val mapLine = content.lines().firstOrNull {
+            it.trimStart().startsWith("#EXT-X-MAP:", ignoreCase = true)
+        } ?: return null
+        val uriMatch = Regex("""URI=(?:"([^"]+)"|([^,]+))""", RegexOption.IGNORE_CASE)
+            .find(mapLine) ?: return null
+        return (uriMatch.groupValues[1].ifBlank { uriMatch.groupValues[2] })
+            .trim()
+            .takeIf { it.isNotEmpty() }
+    }
+
     /** Extract media segment URLs from a media playlist, in order. */
     fun parseSegments(content: String): List<String> =
         content.lines()
