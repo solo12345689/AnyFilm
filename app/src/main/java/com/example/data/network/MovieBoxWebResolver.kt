@@ -22,7 +22,6 @@ object MovieBoxWebContract {
     const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val MEDIA_UA = "MovieBoxPro/16.2.1 (Android 14; com.community.mbox.in)"
-    const val UPSTREAM_HOST = "moviebox.ph"
     const val MEDIA_COOKIE = "Referer=https://movieboxhd.net/;Origin=https://movieboxhd.net"
 
     // Reject the known short-preview signature, not the entire CDN host:
@@ -91,13 +90,8 @@ object MovieBoxWebContract {
         val se = season.coerceAtLeast(0)
         val ep = episode.coerceAtLeast(0)
         return "/wefeed-h5api-bff/subject/play?subjectId=${encode(subjectId)}&se=$se&ep=$ep" +
-            "&detailPath=${encode(detailPath)}&host=${encode(UPSTREAM_HOST)}"
+            "&detailPath=${encode(detailPath)}&streamSignType=1"
     }
-
-    fun buildPlayerReferer(subjectId: String, season: Int, episode: Int, detailPath: String): String =
-        "${ORIGIN}/spa/videoPlayPage/movies/${detailPath}" +
-            "?id=${encode(subjectId)}&type=%2Fmovie%2Fdetail&detailSe=${season.coerceAtLeast(0)}" +
-            "&detailEp=${episode.coerceAtLeast(0)}&lang=en"
 
     fun buildCaptionPath(subjectId: String, streamId: String): String =
         "/wefeed-h5api-bff/subject/caption?subjectId=${encode(subjectId)}&id=${encode(streamId)}"
