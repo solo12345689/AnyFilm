@@ -156,6 +156,11 @@ object MovieBoxWebContract {
                 ?: continue
             val url = rawUrl.trim()
             if (!isHttpsUrl(url) || isPlaceholderUrl(url)) continue
+            if (url.contains("/preview/", ignoreCase = true)) continue
+            if (season <= 0 && episode <= 0) {
+                val dur = number(stream, "duration")
+                if (dur != null && dur in 1..960) continue
+            }
             if (streams.any { it.url == url }) continue
             val resolution = resolutionOf(stream)
             val label = resolution?.let { "${it}p" }

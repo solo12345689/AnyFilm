@@ -43,6 +43,7 @@ object DownloadHeaders {
                         lower.startsWith("user-agent=") -> headers["User-Agent"] = pair.substringAfter("=").trim()
                         lower.startsWith("referer=") -> headers["Referer"] = pair.substringAfter("=").trim()
                         lower.startsWith("origin=") -> headers["Origin"] = pair.substringAfter("=").trim()
+                        lower.startsWith("x-mb-token=") -> headers["X-MB-Token"] = pair.substringAfter("=").trim()
                         else -> extraCookies.add(pair)
                     }
                 }
