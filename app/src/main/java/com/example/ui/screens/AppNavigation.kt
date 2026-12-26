@@ -811,7 +811,7 @@ fun MainContent(viewModel: MovieViewModel) {
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
-                if (viewModel.playInfo == null && viewModel.playingDownloadedFile == null) {
+                if (viewModel.playInfo == null && viewModel.playingDownloadedFile == null && !viewModel.isLiveTvPlaying) {
                     NavigationBar(
                         containerColor = ObsidianDark,
                         tonalElevation = 8.dp
@@ -844,6 +844,20 @@ fun MainContent(viewModel: MovieViewModel) {
                                     unselectedTextColor = TextSecondary
                                 ),
                                 modifier = Modifier.testTag("nav_search")
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == "livetv",
+                                onClick = { activeTab = "livetv" },
+                                icon = { Icon(if (activeTab == "livetv") Icons.Filled.LiveTv else Icons.Outlined.LiveTv, contentDescription = "Live TV") },
+                                label = { Text("Live TV", fontSize = 11.sp) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = CinematicRed,
+                                    selectedTextColor = CinematicRed,
+                                    indicatorColor = ObsidianCard,
+                                    unselectedIconColor = TextSecondary,
+                                    unselectedTextColor = TextSecondary
+                                ),
+                                modifier = Modifier.testTag("nav_livetv")
                             )
                         }
 
@@ -885,11 +899,12 @@ fun MainContent(viewModel: MovieViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(if (viewModel.isLiveTvPlaying) PaddingValues(0.dp) else innerPadding)
             ) {
                 when (activeTab) {
                     "home" -> HomeScreen(viewModel)
                     "search" -> SearchScreen(viewModel)
+                    "livetv" -> LiveTvScreen(viewModel)
                     "watchlist" -> WatchlistScreen(
                         viewModel,
                         onBack = { activeTab = "settings" }
