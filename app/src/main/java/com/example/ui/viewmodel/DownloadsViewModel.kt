@@ -152,12 +152,18 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    /** Shared UA/Referer/Cookie header map for engine-driven downloads. */
-    private fun buildBaseHeaderMap(cookies: String, defaultUserAgent: String): MutableMap<String, String> =
-        com.example.download.DownloadHeaders.build(cookies, defaultUserAgent)
-
-    private fun defaultDownloadUserAgent(streamUrl: String): String =
-        com.example.download.DownloadHeaders.defaultUserAgent(streamUrl)
+    /** Use the same provider-specific headers as Media3 playback. */
+    private fun buildBaseHeaderMap(
+        streamUrl: String,
+        cookies: String,
+        isAniFam: Boolean = prefs.isAniFam
+    ): MutableMap<String, String> =
+        com.example.download.DownloadHeaders.buildForStream(
+            url = streamUrl,
+            cookies = cookies,
+            isAniFam = isAniFam,
+            isCastle = prefs.isCastle
+        )
 
     /**
      * Triggers Android's standard runtime storage/media permission popup once if not granted yet,
@@ -1049,7 +1055,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
             startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality = targetQuality)
         } else {
-            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles)
+            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam)
         }
     }
 
@@ -1059,7 +1065,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         safeTitle: String,
         streamUrl: String,
         cookies: String = "",
-        subtitles: List<SubtitleItem> = emptyList()
+        subtitles: List<SubtitleItem> = emptyList(),
+        isAniFam: Boolean = prefs.isAniFam
     ) {
         if (!ensureStorageAccess(context)) return
         val downloadId = nextInAppDownloadId.incrementAndGet()
@@ -1077,7 +1084,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         downloadShowPosterOnce(safeShowName, subject.poster, showDir)
         downloadAllSubtitles(epDir, cleanTitle, subtitles)
 
-        val headers = buildBaseHeaderMap(cookies, defaultDownloadUserAgent(streamUrl))
+        val headers = buildBaseHeaderMap(streamUrl, cookies, isAniFam)
         persistJobRow(
             downloadId = downloadId,
             title = safeTitle,
@@ -1299,76 +1306,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** Keep the original per-host UA/Referer/Origin defaults for HLS streams. */
-    private fun buildHlsHeaderMap(m3u8Url: String, cookies: String, isAniFam: Boolean): Map<String, String> {
-        val isAniFamStream = isAniFam ||
-                m3u8Url.contains("zokoanime", ignoreCase = true) ||
-                m3u8Url.contains("dramahot", ignoreCase = true) ||
-                m3u8Url.contains("anifam", ignoreCase = true) ||
-                m3u8Url.contains("shiora", ignoreCase = true) ||
-                m3u8Url.contains("embermeadow", ignoreCase = true) ||
-                m3u8Url.contains("megaplay", ignoreCase = true) ||
-                m3u8Url.contains("laggedduringcutscene", ignoreCase = true) ||
-                m3u8Url.contains("anipixcdn", ignoreCase = true)
-
-        var defaultUserAgent = com.example.download.DownloadHeaders.defaultUserAgent(m3u8Url)
-        var defaultReferer: String? = null
-        var defaultOrigin: String? = null
-
-        if (isAniFamStream) {
-            when {
-                m3u8Url.contains("shiora", ignoreCase = true) ||
-                m3u8Url.contains("embermeadow", ignoreCase = true) ||
-                m3u8Url.contains("megaplay", ignoreCase = true) ||
-                m3u8Url.contains("laggedduringcutscene", ignoreCase = true) -> {
-                    defaultReferer = "https://megaplay.buzz/"
-                    defaultOrigin = "https://megaplay.buzz"
-                    defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-                }
-                m3u8Url.contains("anipixcdn", ignoreCase = true) -> {
-                    defaultUserAgent = "okhttp/4.12.0"
-                }
-                else -> {
-                    defaultReferer = "https://zokoanime.video/"
-                    defaultOrigin = "https://zokoanime.video"
-                    defaultUserAgent = "okhttp/4.12.0"
-                }
-            }
-        }
-
-        val actualCookies = mutableListOf<String>()
-        var customUserAgent: String? = null
-        var customReferer: String? = null
-        var customOrigin: String? = null
-
-        if (cookies.isNotBlank()) {
-            cookies.split(";").forEach { rawPair ->
-                val pair = rawPair.trim()
-                if (pair.contains("=")) {
-                    val parts = pair.split("=", limit = 2)
-                    val k = parts[0].trim()
-                    val v = parts[1].trim()
-                    when {
-                        k.equals("User-Agent", ignoreCase = true) -> customUserAgent = v
-                        k.equals("Referer", ignoreCase = true) -> customReferer = v
-                        k.equals("Origin", ignoreCase = true) -> customOrigin = v
-                        else -> actualCookies.add("$k=$v")
-                    }
-                } else if (pair.isNotEmpty()) {
-                    actualCookies.add(pair)
-                }
-            }
-        }
-
-        val finalUserAgent = customUserAgent ?: defaultUserAgent
-        val finalReferer = customReferer ?: defaultReferer
-        val finalOrigin = customOrigin ?: defaultOrigin
-
-        val headers = linkedMapOf("User-Agent" to finalUserAgent)
-        if (!finalReferer.isNullOrBlank()) headers["Referer"] = finalReferer
-        if (!finalOrigin.isNullOrBlank()) headers["Origin"] = finalOrigin
-        if (actualCookies.isNotEmpty()) headers["Cookie"] = actualCookies.joinToString("; ")
-        return headers
-    }
+    private fun buildHlsHeaderMap(m3u8Url: String, cookies: String, isAniFam: Boolean): Map<String, String> =
+        com.example.download.DownloadHeaders.buildForStream(
+            url = m3u8Url,
+            cookies = cookies,
+            isAniFam = isAniFam,
+            isCastle = prefs.isCastle
+        )
 
     private fun resolveSegmentUri(mediaUrl: String, trimmed: String): String {
         val resolved = try {
