@@ -878,7 +878,7 @@ class MovieRepository(
                 if (targetServerId != null) {
                     try {
                         val resolved = aniFamApi.resolveSource(epId, mapOf("server_id" to targetServerId, "track" to track))
-                        if (!resolved.url.isNullOrEmpty()) {
+                        if (PlayableStreamSelector.isPlayableUrl(resolved.url)) {
                             directSource = resolved
                         }
                     } catch (e: Exception) {
@@ -887,19 +887,25 @@ class MovieRepository(
                 }
 
                 if (directSource == null || directSource.url.isNullOrEmpty()) {
-                    directSource = playResp.sources.find { it.kind == "hls" && !it.url.isNullOrEmpty() }
+                    directSource = playResp.sources.find {
+                        it.kind == "hls" && PlayableStreamSelector.isPlayableUrl(it.url)
+                    }
                 }
                 if (directSource == null || directSource.url.isNullOrEmpty()) {
-                    val sId = playResp.sources.firstOrNull { it.server_id != null }?.server_id ?: 2
+                    val sId = playResp.sources.firstOrNull {
+                        it.server_id != null && PlayableStreamSelector.isPlayableUrl(it.url)
+                    }?.server_id ?: playResp.sources.firstOrNull { it.server_id != null }?.server_id ?: 2
                     try {
                         val resolved = aniFamApi.resolveSource(epId, mapOf("server_id" to sId, "track" to track))
-                        if (!resolved.url.isNullOrEmpty()) {
+                        if (PlayableStreamSelector.isPlayableUrl(resolved.url)) {
                             directSource = resolved
                         }
                     } catch (_: Exception) {}
                 }
                 if (directSource == null) {
-                    directSource = playResp.sources.firstOrNull { !it.url.isNullOrEmpty() }
+                    directSource = playResp.sources.firstOrNull {
+                        PlayableStreamSelector.isPlayableUrl(it.url)
+                    }
                 }
 
                 if (directSource?.url != null) {
