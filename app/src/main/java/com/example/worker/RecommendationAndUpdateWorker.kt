@@ -39,8 +39,8 @@ class RecommendationAndUpdateWorker(
     companion object {
         private const val TAG = "RecUpdateWorker"
         private const val LEGACY_UNIQUE_WORK_NAME = "anyfilm_periodic_notif_check"
-        private const val UNIQUE_WORK_NAME = "anyfilm_periodic_notif_check_v3"
-        private const val IMMEDIATE_WORK_NAME = "anyfilm_immediate_notif_check"
+        private const val UNIQUE_WORK_NAME = "moviehouse_periodic_notif_check_v1"
+        private const val IMMEDIATE_WORK_NAME = "moviehouse_immediate_notif_check"
         private const val REC_COOLDOWN_MS = 2L * 60 * 60 * 1000 // every 2 hours (like MovieBox pushGap)
         private const val REC_JITTER_GRACE_MS = 10L * 60 * 1000 // tolerate WorkManager early execution
 
