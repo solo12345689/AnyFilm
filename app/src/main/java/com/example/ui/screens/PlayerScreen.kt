@@ -2288,7 +2288,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                             }
 
                             // Center Buffering Spinner (if loading)
-                            if (streamUrl.isEmpty() || isBuffering || viewModel.isPlaybackLoading) {
+                            if (isBuffering || viewModel.isPlaybackLoading) {
                                 CircularProgressIndicator(
                                     color = CinematicRed,
                                     modifier = Modifier
