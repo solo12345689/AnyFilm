@@ -1605,6 +1605,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         val subject = selectedSubject ?: return
         isPlaying = false
         isPlaybackLoading = true
+        streamRefreshError = null
         currentEpisode = episode
         selectedStream = null
         if (playInfo == null) {
@@ -1673,13 +1674,18 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 applyMxPlayerAudioTracks(subject)
-                selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+                val playableStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+                selectedStream = playableStream
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
                 selectedSubtitle = if (isDubSelected) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
-                isPlaying = true
+                isPlaying = playableStream != null
+                streamRefreshError = if (playableStream == null) {
+                    "No playable video source was returned. Try another server or quality."
+                } else null
                 playInfo = resolvedPlayInfo
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to fetch episode play info", e)
+                streamRefreshError = "Unable to load this video source. Try another server or check your connection."
             } finally {
                 isPlaybackLoading = false
             }
@@ -1899,6 +1905,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         val subject = selectedSubject ?: return
         if (subject.id.startsWith("tmdb_") && !isAniFam) {
             isPlaybackLoading = true
+            isPlaying = false
+            streamRefreshError = null
             selectedStream = null
             if (playInfo == null) {
                 playInfo = PlayInfo()
@@ -1930,6 +1938,8 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         isPlaybackLoading = true
+        isPlaying = false
+        streamRefreshError = null
         selectedStream = null
         if (playInfo == null) {
             playInfo = PlayInfo()
@@ -1961,13 +1971,18 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 applyMxPlayerAudioTracks(subject)
-                selectedStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+                val playableStream = selectStreamByPreference(resolvedPlayInfo.streamList, defaultStreamQuality)
+                selectedStream = playableStream
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
                 selectedSubtitle = if (isDubSelected) null else (resolvedPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: resolvedPlayInfo.subTitleList.firstOrNull())
-                isPlaying = true
+                isPlaying = playableStream != null
+                streamRefreshError = if (playableStream == null) {
+                    "No playable video source was returned. Try another server or quality."
+                } else null
                 playInfo = resolvedPlayInfo
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to fetch movie play info", e)
+                streamRefreshError = "Unable to load this video source. Try another server or check your connection."
             } finally {
                 isPlaybackLoading = false
             }
@@ -1995,6 +2010,7 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
         }
         val originalSubject = originalSubjectDetail ?: selectedSubject ?: return
         isPlaybackLoading = true
+        streamRefreshError = null
         selectedStream = null
         if (playInfo == null) {
             playInfo = PlayInfo()
@@ -2038,12 +2054,17 @@ class MovieViewModel(application: Application) : AndroidViewModel(application) {
                     .distinctBy { it.url.trim().lowercase() }
                 val finalPlayInfo = resolvedPlayInfo.copy(subTitleList = mergedSubs)
                 playInfo = finalPlayInfo
-                selectedStream = selectStreamByPreference(finalPlayInfo.streamList, defaultStreamQuality)
+                val playableStream = selectStreamByPreference(finalPlayInfo.streamList, defaultStreamQuality)
+                selectedStream = playableStream
                 val isDubSelected = selectedResource?.name?.contains("dub", ignoreCase = true) == true
                 selectedSubtitle = if (isDubSelected) null else (finalPlayInfo.subTitleList.find { it.language.contains("eng", ignoreCase = true) } ?: finalPlayInfo.subTitleList.firstOrNull())
-                isPlaying = true
+                isPlaying = playableStream != null
+                streamRefreshError = if (playableStream == null) {
+                    "No playable video source was returned. Try another server or quality."
+                } else null
             } catch (e: Exception) {
                 android.util.Log.e("MovieViewModel", "Failed to change resource", e)
+                streamRefreshError = "Unable to load this source. Try another server or quality."
             } finally {
                 isPlaybackLoading = false
             }
