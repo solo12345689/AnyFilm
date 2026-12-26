@@ -2004,7 +2004,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                                             val resources = targetItem["resources"] as? List<Map<String, Any?>> ?: emptyList()
                                             for (res in resources) {
                                                 val rUrl = res["url"]?.toString() ?: ""
-                                                if (rUrl.isNotEmpty() && !rUrl.contains("macdn.aoneroom.com") && !rUrl.contains("b164fbfb43")) {
+                                                if (rUrl.isNotEmpty() && !isMovieBoxTrapUrl(rUrl)) {
                                                     val mutableRes = res.toMutableMap()
                                                     val uLower = rUrl.lowercase()
                                                     val rawResVal = res["resolutions"] ?: res["resolution"] ?: res["quality"] ?: res["definition"]
@@ -2043,7 +2043,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                                             val resources = item["resources"] as? List<Map<String, Any?>> ?: emptyList()
                                             for (res in resources) {
                                                 val rUrl = res["url"]?.toString() ?: ""
-                                                if (rUrl.isNotEmpty() && !rUrl.contains("macdn.aoneroom.com") && !rUrl.contains("b164fbfb43")) {
+                                                if (rUrl.isNotEmpty() && !isMovieBoxTrapUrl(rUrl)) {
                                                     val mutableRes = res.toMutableMap()
                                                     val uLower = rUrl.lowercase()
                                                     val rawResVal = res["resolutions"] ?: res["resolution"] ?: res["quality"] ?: res["definition"]
@@ -2114,7 +2114,7 @@ class MovieBoxLocalRouter(private val context: Context) {
 
                                                 if (snifferMatch) {
                                                     val sourceUrl = (it["sourceUrl"] ?: it["resourceLink"])?.toString() ?: ""
-                                                    if (sourceUrl.isNotEmpty() && !sourceUrl.contains("macdn.aoneroom.com") && !sourceUrl.contains("b164fbfb43")) {
+                                                    if (sourceUrl.isNotEmpty() && !isMovieBoxTrapUrl(sourceUrl)) {
                                                         val sniffRaw = makeOfficialRequest(
                                                             "GET",
                                                             "/wefeed-mobile-bff/sniff/config",
@@ -2123,7 +2123,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                                                         val sniffMap = parseJsonToMap(sniffRaw)
                                                         val sniffData = sniffMap["data"] as? Map<String, Any?>
                                                         val dlUrl = sniffData?.get("downloadUrl")?.toString() ?: ""
-                                                        if (dlUrl.isNotEmpty() && !dlUrl.contains("macdn.aoneroom.com") && !dlUrl.contains("b164fbfb43") && !ugcStreams.any { it["url"] == dlUrl }) {
+                                                        if (dlUrl.isNotEmpty() && !isMovieBoxTrapUrl(dlUrl) && !ugcStreams.any { it["url"] == dlUrl }) {
                                                             val snRes = (it["resolution"] ?: it["resolutions"] ?: 720).toString().filter { c -> c.isDigit() }.toIntOrNull() ?: 720
                                                             val snCodec = it["codecName"]?.toString() ?: "hevc"
                                                             val snSize = it["size"]?.toString() ?: "${snRes}p HD"
@@ -2152,7 +2152,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                                             val resList = d["resolutionList"] as? List<Map<String, Any?>> ?: emptyList()
                                             for (rItem in resList) {
                                                 val rLink = (rItem["resourceLink"] ?: rItem["url"] ?: rItem["sourceUrl"])?.toString() ?: ""
-                                                if (rLink.isNotEmpty() && !rLink.contains("macdn.aoneroom.com") && !rLink.contains("b164fbfb43") && !ugcStreams.any { it["url"] == rLink }) {
+                                                if (rLink.isNotEmpty() && !isMovieBoxTrapUrl(rLink) && !ugcStreams.any { it["url"] == rLink }) {
                                                     val rNum = (rItem["resolution"] ?: rItem["quality"] ?: 1080).toString().filter { it.isDigit() }.toIntOrNull() ?: 1080
                                                     val mutableR = rItem.toMutableMap()
                                                     mutableR["url"] = rLink
@@ -2164,14 +2164,14 @@ class MovieBoxLocalRouter(private val context: Context) {
                                             }
                                             val directDl = d["downloadUrl"]?.toString() ?: ""
                                             val rLink = (d["resourceLink"] ?: d["sourceUrl"])?.toString() ?: ""
-                                            if (directDl.isNotEmpty() && !directDl.contains("macdn.aoneroom.com") && !directDl.contains("b164fbfb43") && !ugcStreams.any { it["url"] == directDl }) {
+                                            if (directDl.isNotEmpty() && !isMovieBoxTrapUrl(directDl) && !ugcStreams.any { it["url"] == directDl }) {
                                                 val mutableD = d.toMutableMap()
                                                 mutableD["url"] = directDl
                                                 val dRes = (d["resolutions"] ?: d["resolution"] ?: 1080).toString().filter { c -> c.isDigit() }.toIntOrNull() ?: 1080
                                                 mutableD["resolution"] = dRes
                                                 mutableD["quality"] = "${dRes}p"
                                                 ugcStreams.add(mutableD)
-                                            } else if (rLink.isNotEmpty() && !rLink.contains("macdn.aoneroom.com") && !rLink.contains("b164fbfb43")) {
+                                            } else if (rLink.isNotEmpty() && !isMovieBoxTrapUrl(rLink)) {
                                                 try {
                                                     val sniffRaw = makeOfficialRequest(
                                                         "GET",
@@ -2181,7 +2181,7 @@ class MovieBoxLocalRouter(private val context: Context) {
                                                     val sniffMap = parseJsonToMap(sniffRaw)
                                                     val sniffData = sniffMap["data"] as? Map<String, Any?>
                                                     val dlUrl = sniffData?.get("downloadUrl")?.toString() ?: ""
-                                                    if (dlUrl.isNotEmpty() && !dlUrl.contains("macdn.aoneroom.com") && !dlUrl.contains("b164fbfb43") && !ugcStreams.any { it["url"] == dlUrl }) {
+                                                    if (dlUrl.isNotEmpty() && !isMovieBoxTrapUrl(dlUrl) && !ugcStreams.any { it["url"] == dlUrl }) {
                                                         val mutableD = d.toMutableMap()
                                                         mutableD["url"] = dlUrl
                                                         val dRes = (d["resolutions"] ?: d["resolution"] ?: 1080).toString().filter { c -> c.isDigit() }.toIntOrNull() ?: 1080
@@ -3587,18 +3587,8 @@ class MovieBoxLocalRouter(private val context: Context) {
 
     }
 
-    private fun isMovieBoxTrapUrl(url: String): Boolean {
-        if (url.isEmpty()) return false
-        val lower = url.lowercase()
-        return lower.contains("notice.mp4") ||
-            lower.contains("macdn.aoneroom.com") ||
-            lower.contains("please_update") ||
-            lower.contains("update_app") ||
-            lower.contains("1c7de0bd3393702d9191801f15f88f8d") ||
-            lower.contains("9a0461bc39da389663bf3dbb17091d3f") ||
-            lower.contains("80da52722ee7de7a4303290af6783424") ||
-            lower.contains("b164fbfb43")
-    }
+    private fun isMovieBoxTrapUrl(url: String): Boolean =
+        MovieBoxWebContract.isPlaceholderUrl(url)
 
     private fun decodeUrlPrefixFromCookie(cookie: String): String? {
         if (cookie.contains("CloudFront-Policy=")) {
