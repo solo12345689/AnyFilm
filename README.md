@@ -34,12 +34,13 @@
 ## 📱 Screenshots
 
 <p align="center">
-  <img src="assets/screenshots/home-screen.png" alt="Home Screen" width="28%" />
-  <img src="assets/screenshots/search-screen.png" alt="Search Screen" width="28%" />
-  <img src="assets/screenshots/livetv-screen.png" alt="Live TV Screen" width="28%" />
+  <img src="assets/screenshots/home-screen.jpg" alt="Home Screen" width="22%" />
+  <img src="assets/screenshots/search-screen.jpg" alt="Search Screen" width="22%" />
+  <img src="assets/screenshots/livetv-screen.jpg" alt="Live TV Screen" width="22%" />
+  <img src="assets/screenshots/music-screen.jpg" alt="Music Screen" width="22%" />
 </p>
 <p align="center">
-  <img src="assets/screenshots/player-screen.png" alt="Video Player Screen" width="80%" />
+  <img src="assets/screenshots/player-screen.jpg" alt="Video Player Screen" width="80%" />
 </p>
 
 ---
@@ -161,6 +162,8 @@ The signed release APK will be at:
 
 This project is licensed under the [MIT License](LICENSE).  
 You are free to use, fork, and modify this project, provided that proper credit and copyright notice to the original creator (**solo12345689**) are included in all copies or substantial portions of the software.
+
+For rules regarding the **AnyFilm** name, logo, and branding, see [TRADEMARK.md](TRADEMARK.md).
 
 ---
 
