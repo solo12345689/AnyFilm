@@ -1,7 +1,7 @@
 {
-  "versionName": "4.11",
-  "versionCode": 16,
+  "versionName": "4.12",
+  "versionCode": 17,
   "forceUpdate": true,
-  "changelog": "• Fix MovieBox playback & quality resolution\n• Fix Castle video language switching problem\n• Improve Live TV\n• Improve Download\n• Improve Castle\n• Restore MovieBox location change function",
-  "downloadUrl": "https://github.com/solo12345689/AnyFilm/releases/download/v4.11/AnyFilm.apk"
+  "changelog": "• Add Manga provider\n• Fix music not showing\n• Fix Castle provider\n• Improve music player\n• Fix subtitle overlapping\n• Added Long-Press content hide\n• Improve content share",
+  "downloadUrl": "https://github.com/solo12345689/AnyFilm/releases/download/v4.12/AnyFilm.apk"
 }
