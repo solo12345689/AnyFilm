@@ -561,7 +561,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     var mediaRebuildTick by remember { mutableStateOf(0) }
 
     // Reset retry allowance whenever a new episode/media source becomes active
-    LaunchedEffect(viewModel.currentEpisode?.episodeId, streamUrl) {
+    LaunchedEffect(viewModel.currentEpisode?.episodeId, streamUrl, selectedStream?.castleAudio?.id) {
         streamRetryKey = viewModel.currentEpisode?.episodeId ?: streamUrl
         streamRetryCount = 0
     }
@@ -654,7 +654,20 @@ fun PlayerScreen(viewModel: MovieViewModel) {
     }
 
     // Update stream and subtitle configuration
-    LaunchedEffect(streamUrl, subtitleUrl, viewModel.currentEpisode?.episodeId, mediaRebuildTick) {
+    val castleAudio = selectedStream?.castleAudio
+    val sourceTag = remember(streamUrl, subtitleUrl, viewModel.currentEpisode?.episodeId, mediaRebuildTick, castleAudio) { Any() }
+    bindCastleAudio(exoPlayer, viewModel, castleAudio, sourceTag)
+
+    fun switchLanguage(resource: com.example.data.model.ResourceDetector) {
+        if (subject.id.startsWith("castle_")) {
+            viewModel.playbackProgressMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            exoPlayer.pause()
+            playbackError = null
+        }
+        viewModel.selectLanguageResource(resource)
+    }
+
+    LaunchedEffect(sourceTag) {
         if (streamUrl.isNotEmpty()) {
             val defaultUa = when {
                 viewModel.isCastle || streamUrl.contains("fcxmb.com") -> "okhttp/4.9.0"
@@ -695,7 +708,10 @@ fun PlayerScreen(viewModel: MovieViewModel) {
             val cacheDataSourceFactory = androidx.media3.datasource.cache.CacheDataSource.Factory()
                 .setCache(VideoCacheManager.getCache(context))
                 .setUpstreamDataSourceFactory(httpDataSourceFactory)
-                .setCacheKeyFactory { VideoCacheManager.getCacheKey(it.uri) }
+                .setCacheKeyFactory {
+                    if (castleAudio == null) VideoCacheManager.getCacheKey(it.uri)
+                    else "castle|${subject.id}|${castleAudio.id}|${it.uri}"
+                }
                 .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
             // 2. Option B (RAM DataSource): Intercepts preview .m3u8 requests in RAM without touching disk or local proxy
@@ -711,7 +727,9 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
                         val uriStr = dataSpec.uri.toString()
                         val isPlaylist = uriStr == streamUrl || uriStr.contains(".m3u8") || uriStr.contains("index_preview")
-                        val matchedBytes = if (isPlaylist) {
+                        val matchedBytes = if (castleAudio != null) {
+                            com.example.data.network.CastleNetworkClient.inMemoryPlaylists[uriStr]
+                        } else if (isPlaylist) {
                             com.example.data.network.CastleNetworkClient.getInMemoryPlaylist(uriStr)
                                 ?: com.example.data.network.CastleNetworkClient.getInMemoryPlaylist(streamUrl)
                         } else {
@@ -762,7 +780,19 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 effectiveDataSourceFactory,
                 androidx.media3.extractor.DefaultExtractorsFactory()
             )
-            val mediaSource = mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
+            val mediaSource = if (castleAudio != null) {
+                viewModel.streamRefreshError = null
+                exoPlayer.volume = 0f
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .setPreferredAudioLanguage(castleAudio.language)
+                    .build()
+                castleMediaSource(mediaItemBuilder.setTag(sourceTag).build(), castleAudio,
+                    effectiveDataSourceFactory, mediaSourceFactory)
+            } else {
+                mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
+            }
 
             val currentEpisode = viewModel.currentEpisode
             val episodes = viewModel.episodesList
@@ -917,7 +947,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                 resName.contains("sub") -> "ja"
                 else -> null
             }
-            if (langCode != null) {
+            if (langCode != null && !subject.id.startsWith("castle_")) {
                 builder.setPreferredAudioLanguage(langCode)
             }
             if (qualityLabel.equals("Auto", ignoreCase = true) || targetHeight == Int.MAX_VALUE) {
@@ -1087,6 +1117,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
 
     // Dynamic audio track preference sync for all providers (AniFam, Castle, MovieBox, MX Player)
     LaunchedEffect(viewModel.selectedResource) {
+        if (subject.id.startsWith("castle_")) return@LaunchedEffect
         try {
             val resName = viewModel.selectedResource?.name?.lowercase() ?: ""
             val langCode = when {
@@ -2788,7 +2819,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                                 Button(
                                                     onClick = {
                                                         when (activeSheet) {
-                                                            "language" -> viewModel.selectLanguageResource(item as com.example.data.model.ResourceDetector)
+                                                            "language" -> switchLanguage(item as com.example.data.model.ResourceDetector)
                                                             "season" -> viewModel.loadEpisodesForSeason(item as Int)
                                                             "subtitle" -> {
                                                                 if (item == "None") {
@@ -4581,7 +4612,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                                         Button(
                                             onClick = {
                                                 when (activeSheet) {
-                                                    "language" -> viewModel.selectLanguageResource(item as com.example.data.model.ResourceDetector)
+                                                    "language" -> switchLanguage(item as com.example.data.model.ResourceDetector)
                                                     "season" -> viewModel.loadEpisodesForSeason(item as Int)
                                                     "subtitle" -> {
                                                         if (item == "None") {
@@ -4685,6 +4716,7 @@ fun PlayerScreen(viewModel: MovieViewModel) {
                     dlUrl,
                     cookies,
                     playInfo.subTitleList,
+                    castleAudio = selectedItem.castleAudio,
                     targetQuality = selectedItem.quality
                 )
             },

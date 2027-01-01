@@ -26,6 +26,8 @@ import com.example.download.DirectCheckpointStore
 import com.example.download.DirectDownloadEngine
 import com.example.download.DirectResult
 import com.example.download.DownloadJobStore
+import com.example.data.castle.CastleAudio
+import com.example.download.finishCastleDownload
 import com.example.download.HlsCheckpointStore
 import com.example.download.HlsDownloadEngine
 import com.example.download.HlsPlaylistParser
@@ -186,7 +188,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         state: String,
         downloadedBytes: Long,
         quality: String,
-        posterUrl: String
+        posterUrl: String,
+        castleAudio: CastleAudio?
     ) {
         try {
             jobStore.upsert(
@@ -194,6 +197,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                     id = downloadId,
                     title = title,
                     url = url,
+                    castleAudio = castleAudio,
                     headersJson = org.json.JSONObject(headers.toMap()).toString(),
                     targetFile = targetFile.absolutePath,
                     partFile = partFile.absolutePath,
@@ -269,6 +273,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             launchHlsWork(
                 context = context,
                 downloadId = row.id,
+                castleAudio = row.castleAudio,
                 title = row.title,
                 m3u8Url = row.url,
                 headers = headers,
@@ -281,6 +286,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             launchDirectWork(
                 context = context,
                 downloadId = row.id,
+                castleAudio = row.castleAudio,
                 title = row.title,
                 url = row.url,
                 headers = headers,
@@ -613,9 +619,9 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         isAniFam: Boolean
     ): PlayInfo {
         val downloadResId = resourceId?.ifBlank { null } ?: "sub"
-        val effectiveResId = if (isAniFam) downloadResId else resourceId?.ifBlank { null }
+        val effectiveResId = if (isAniFam && !repository.isCastleSubject(subjectId)) downloadResId else resourceId?.ifBlank { null }
         val primary = repository.getPlayInfo(subjectId, season, episode, quality = quality, resourceId = effectiveResId)
-        if (primary.streamList.any { isUsableStreamUrl(it.url) } || effectiveResId == null) {
+        if (primary.streamList.any { isUsableStreamUrl(it.url) } || effectiveResId == null || repository.isCastleSubject(subjectId)) {
             return primary
         }
         // Fallback: retry without resourceId if a specific resource/server returned no usable streams
@@ -633,6 +639,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     ): PlayInfo {
         val existingPlayInfo = if (
             selectedSubject?.id == subject.id &&
+            !repository.isCastleSubject(subject.id) &&
             currentPlayInfo != null &&
             currentPlayInfo.streamList.any { isUsableStreamUrl(it.url) }
         ) currentPlayInfo else null
@@ -669,7 +676,9 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
             targetSubject.resourceDetectors.isNotEmpty() -> targetSubject
             else -> originalDetail?.takeIf { selectedSubject?.id == subject.id } ?: targetSubject
         }
-        val resources = base.resourceDetectors.distinctBy { it.resourceId }
+        val resources = (base.resourceDetectors + listOfNotNull(
+            selectedResource?.takeIf { selectedSubject?.id == subject.id && repository.isCastleSubject(subject.id) }
+        )).distinctBy { it.resourceId }
         val activeResId = if (selectedSubject?.id == subject.id) selectedResource?.resourceId else null
         val resourceId = activeResId?.takeIf { id -> resources.isEmpty() || resources.any { it.resourceId == id } }
             ?: resources.firstOrNull()?.resourceId
@@ -705,6 +714,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         val info = if (
             !isSeries &&
             selectedSubject?.id == subject.id &&
+            !repository.isCastleSubject(subject.id) &&
             currentPlayInfo != null &&
             currentPlayInfo.streamList.any { isUsableStreamUrl(it.url) } &&
             resourceId == selectedResource?.resourceId
@@ -819,6 +829,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                         cookies = targetStream?.cookie.orEmpty(),
                         subtitles = filteredSubs,
                         isAniFam = choice.isAniFam,
+                        castleAudio = targetStream?.castleAudio,
                         targetQuality = targetStream?.quality ?: choice.quality
                     )
                 } catch (e: Exception) {
@@ -858,6 +869,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                                 cookies = targetStream?.cookie.orEmpty(),
                                 subtitles = filteredSubs,
                                 isAniFam = choice.isAniFam,
+                                castleAudio = targetStream?.castleAudio,
                                 targetQuality = targetStream?.quality ?: choice.quality
                             )
                         }
@@ -951,7 +963,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val usableStreams = playInfoResult.streamList.filter { isUsableStreamUrl(it.url) }
                 val bestStream = selectHighestQualityStream(usableStreams)
-                val usableSelected = selectedStream?.takeIf { selectedSubject?.id == subject.id && isUsableStreamUrl(it.url) }
+                val usableSelected = selectedStream?.takeIf { !repository.isCastleSubject(subject.id) && selectedSubject?.id == subject.id && isUsableStreamUrl(it.url) }
                 val targetStream = if (targetQuality != null) {
                     selectStreamByPreference(usableStreams, targetQuality) ?: bestStream
                 } else if (isAniFam) {
@@ -968,7 +980,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val cookies = targetStream?.cookie ?: ""
                 val resolvedSubs = resolveBestSubtitles(0, 0, playInfoResult.subTitleList, currentPlayInfo, null)
-                startDownload(context, subject, subject.name, dlUrl, cookies, resolvedSubs, isAniFam, targetQuality = targetQuality)
+                startDownload(context, subject, subject.name, dlUrl, cookies, resolvedSubs, isAniFam, targetQuality, targetStream?.castleAudio)
             } catch (e: Exception) {
                 safeToast(context, "Download failed: ${e.message}")
             }
@@ -1012,10 +1024,21 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 val safeTitle = "${subject.name} S${episode.seasonNumber}E${episode.episodeNumber.toString().padStart(2, '0')}"
                 val cookies = stream?.cookie ?: ""
                 val resolvedSubs = resolveBestSubtitles(episode.seasonNumber, episode.episodeNumber, playInfoResult.subTitleList, currentPlayInfo, currentEpisode)
-                startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs, isAniFam)
+                startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs, isAniFam, castleAudio = stream?.castleAudio)
             } catch (e: Exception) {
                 safeToast(context, "Download failed: ${e.message}")
             }
+        }
+    }
+
+    private fun finalizeDownload(
+        id: Long, part: File, target: File, headers: Map<String, String>, audio: CastleAudio?
+    ) {
+        if (audio != null) {
+            finishCastleDownload(audio, part, target, headers) { isDownloadCancelled(id) }
+        } else {
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) throw java.io.IOException("Could not finalize ${target.name}")
         }
     }
 
@@ -1027,7 +1050,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         cookies: String = "",
         subtitles: List<SubtitleItem> = emptyList(),
         isAniFam: Boolean = prefs.isAniFam,
-        targetQuality: String? = null
+        targetQuality: String? = null,
+        castleAudio: CastleAudio? = null
     ) {
         if (!ensureStorageAccess(context)) return
         val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
@@ -1042,9 +1066,9 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 streamUrl.contains("anipixcdn", ignoreCase = true)
 
         if (streamUrl.contains(".m3u8", ignoreCase = true) || isAniFamStream) {
-            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality = targetQuality)
+            startHlsDownload(context, subject, cleanTitle, streamUrl, cookies, subtitles, isAniFam, targetQuality, castleAudio)
         } else {
-            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles)
+            startDirectMp4Download(context, subject, cleanTitle, streamUrl, cookies, subtitles, castleAudio)
         }
     }
 
@@ -1054,12 +1078,14 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         safeTitle: String,
         streamUrl: String,
         cookies: String = "",
-        subtitles: List<SubtitleItem> = emptyList()
+        subtitles: List<SubtitleItem> = emptyList(),
+        castleAudio: CastleAudio? = null
     ) {
         if (!ensureStorageAccess(context)) return
         val downloadId = nextInAppDownloadId.incrementAndGet()
         val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
-        val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
+        val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_") +
+            (castleAudio?.let { "_${it.language ?: it.id.filter(Char::isDigit)}" } ?: "")
 
         val baseAnyFilmDir = getDownloadStorageDir(context)
         val showDir = File(baseAnyFilmDir, safeShowName)
@@ -1074,6 +1100,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
         val headers = buildBaseHeaderMap(cookies, defaultDownloadUserAgent(streamUrl))
         persistJobRow(
+            castleAudio = castleAudio,
             downloadId = downloadId,
             title = safeTitle,
             url = streamUrl,
@@ -1088,6 +1115,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         )
 
         launchDirectWork(
+            castleAudio = castleAudio,
             context = context,
             downloadId = downloadId,
             title = safeTitle,
@@ -1111,7 +1139,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         headers: Map<String, String>,
         targetFile: File,
         partFile: File,
-        posterUrl: String
+        posterUrl: String,
+        castleAudio: CastleAudio?
     ) {
         var shouldRelaunch = false
         val job = viewModelScope.launch(Dispatchers.IO) {
@@ -1165,10 +1194,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                 when (result) {
                     is DirectResult.Completed -> {
-                        if (targetFile.exists()) targetFile.delete()
-                        if (!partFile.renameTo(targetFile)) {
-                            throw java.io.IOException("Could not finalize ${targetFile.name}")
-                        }
+                        finalizeDownload(downloadId, partFile, targetFile, headers, castleAudio)
                         removeJobRow(downloadId)
                         withContext(Dispatchers.Main) {
                             removeInAppRow(downloadId)
@@ -1229,7 +1255,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 inAppDownloadJobs.remove(downloadId)
                 pausedInAppDownloads.remove(downloadId)
                 if (shouldRelaunch && !isDownloadCancelled(downloadId)) {
-                    launchDirectWork(context, downloadId, title, url, headers, targetFile, partFile, posterUrl)
+                    launchDirectWork(context, downloadId, title, url, headers, targetFile, partFile, posterUrl, castleAudio)
                 }
             }
         }
@@ -1244,12 +1270,14 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         cookies: String = "",
         subtitles: List<SubtitleItem> = emptyList(),
         isAniFam: Boolean = prefs.isAniFam,
-        targetQuality: String? = null
+        targetQuality: String? = null,
+        castleAudio: CastleAudio? = null
     ) {
         if (!ensureStorageAccess(context)) return
         val downloadId = nextInAppDownloadId.incrementAndGet()
         val safeShowName = subject.name.trim().replace(Regex("[^a-zA-Z0-9.-]"), "_")
-        val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_")
+        val cleanTitle = safeTitle.replace(Regex("[^a-zA-Z0-9.-]"), "_") +
+            (castleAudio?.let { "_${it.language ?: it.id.filter(Char::isDigit)}" } ?: "")
 
         val baseAnyFilmDir = getDownloadStorageDir(context)
         val showDir = File(baseAnyFilmDir, safeShowName)
@@ -1267,6 +1295,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
         val headers = buildHlsHeaderMap(m3u8Url, cookies, isAniFam)
         persistJobRow(
+            castleAudio = castleAudio,
             downloadId = downloadId,
             title = safeTitle,
             url = m3u8Url,
@@ -1281,6 +1310,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         )
 
         launchHlsWork(
+            castleAudio = castleAudio,
             context = context,
             downloadId = downloadId,
             title = safeTitle,
@@ -1392,7 +1422,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         targetFile: File,
         partFile: File,
         posterUrl: String,
-        quality: String?
+        quality: String?,
+        castleAudio: CastleAudio?
     ) {
         var shouldRelaunch = false
         val job = viewModelScope.launch(Dispatchers.IO) {
@@ -1516,10 +1547,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                 when (result) {
                     is HlsDownloadEngine.Result.Completed -> {
-                        if (targetFile.exists()) targetFile.delete()
-                        if (!partFile.renameTo(targetFile)) {
-                            throw java.io.IOException("Could not finalize ${targetFile.name}")
-                        }
+                        finalizeDownload(downloadId, partFile, targetFile, headers, castleAudio)
                         removeJobRow(downloadId)
                         withContext(Dispatchers.Main) {
                             removeInAppRow(downloadId)
@@ -1579,7 +1607,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 inAppDownloadJobs.remove(downloadId)
                 pausedInAppDownloads.remove(downloadId)
                 if (shouldRelaunch && !isDownloadCancelled(downloadId)) {
-                    launchHlsWork(context, downloadId, title, m3u8Url, headers, targetFile, partFile, posterUrl, quality)
+                    launchHlsWork(context, downloadId, title, m3u8Url, headers, targetFile, partFile, posterUrl, quality, castleAudio)
                 }
             }
         }
@@ -1705,7 +1733,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                         val safeTitle = "${subject.name} S${ep.seasonNumber}E${ep.episodeNumber.toString().padStart(2, '0')}"
                         val cookies = stream?.cookie ?: ""
                         val resolvedSubs = resolveBestSubtitles(ep.seasonNumber, ep.episodeNumber, playInfoResult.subTitleList, currentPlayInfo, currentEpisode)
-                        startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs, isAniFam, targetQuality = targetQuality)
+                        startDownload(context, subject, safeTitle, streamUrl, cookies, resolvedSubs, isAniFam, targetQuality, stream?.castleAudio)
                         queuedCount++
                         withContext(Dispatchers.Main) {
                             onProgressUpdate?.invoke(queuedCount, episodes.size)
